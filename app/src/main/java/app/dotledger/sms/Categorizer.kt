@@ -27,9 +27,9 @@ object Categorizer {
             "chorki", "google play", "apple") to "Entertainment",
     )
 
-    private val SELF_IN_BKASH = words("add money", "from bank", "bank to bkash", "from card")
+    private val SELF_IN_BKASH = words("add money", "addmoney", "from bank", "bank to bkash", "card to bkash", "from card")
     private val SELF_OUT_BKASH = words("transfer to bank", "bkash to bank", "to bank")
-    private val SELF_BANK = words("bkash", "add money", "to rocket", "own account", "own a/c")
+    private val SELF_BANK = words("bkash", "add money", "addmoney", "mfs transfer", "to rocket", "own account", "own a/c")
     private val CASH = words("cash out", "cash-out", "cashout", "atm", "withdrawn", "withdrawal", "withdraw")
     private val CASH_IN = words("cash in", "cash-in", "cashin")
     private val SENT = words("send money", "sent", "transfer", "transferred", "fund transfer")
@@ -88,6 +88,8 @@ object Categorizer {
                 lower.contains("refund") || lower.contains("revers") -> "Refund"
                 lower.contains("interest") -> "Interest"
                 CASH_IN.containsMatchIn(body) -> Categories.SELF_TRANSFER
+                // bKash statements list money sent to you as an incoming "Send Money".
+                lower.contains("send money") -> "Received"
                 lower.contains("remittance") || lower.contains("received") || lower.contains("credited") ||
                     lower.contains("deposit") -> "Received"
                 else -> "Other Income"

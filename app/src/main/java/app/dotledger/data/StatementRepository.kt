@@ -81,43 +81,58 @@ class StatementRepository(
         }
     }
 
-    /** Matches a parsed statement with recorded entries; saves the summary and the closing balance. */
+    /**
+     * Matches a statement with recorded entries month by month (a bKash statement can span half a
+     * year), saves one summary per month, and records the closing balance.
+     */
     suspend fun reconcile(account: Account, statement: Statement): Recon {
-        val from = statement.rows.minOf { it.date }
-        val to = statement.rows.maxOf { it.date }
-        val recorded = dao.txnsBetween(account.name, Util.startOf(from.minusDays(3)), Util.startOf(to.plusDays(4)) - 1)
-            .map {
-                val signed = if (it.direction == Direction.OUT.name) -it.amount else it.amount
-                AppTx(it.id, Util.dateOf(it.timestamp), signed, it.fee)
-            }
-        val result = Reconciler.reconcile(statement.rows, recorded)
-        val month = (statement.month ?: YearMonth.from(to)).toString()
-        dao.upsertStatement(
-            StatementEntity(
-                account = account.name, month = month, rows = statement.rows.size, matched = result.matched,
-                missing = result.missing.size, extra = result.extra.size, closing = statement.closing,
-                importedAt = System.currentTimeMillis(),
-            ),
-        )
+        var matched = 0
+        val missing = mutableListOf<StmtRow>()
+        val extra = mutableListOf<AppTx>()
+        for (month in statement.months) {
+            val rows = statement.rows.filter { YearMonth.from(it.date) == month }
+            val from = rows.minOf { it.date }
+            val to = rows.maxOf { it.date }
+            val recorded = dao.txnsBetween(account.name, Util.startOf(from.minusDays(3)), Util.startOf(to.plusDays(4)) - 1)
+                .map {
+                    val signed = if (it.direction == Direction.OUT.name) -it.amount else it.amount
+                    AppTx(it.id, Util.dateOf(it.timestamp), signed, it.fee, it.trxId)
+                }
+            val r = Reconciler.reconcile(rows, recorded)
+            dao.upsertStatement(
+                StatementEntity(
+                    account = account.name, month = month.toString(), rows = rows.size, matched = r.matched,
+                    missing = r.missing.size, extra = r.extra.size, closing = rows.lastOrNull { it.balance != null }?.balance,
+                    importedAt = System.currentTimeMillis(),
+                ),
+            )
+            matched += r.matched
+            missing += r.missing
+            extra += r.extra.filter { e -> extra.none { it.id == e.id } }
+        }
         // Stamped at the start of the statement's last day: any SMS from that day on is newer and wins.
-        statement.closing?.let { ledger.addBalance(account, it, Util.startOf(to), "stmt:${account.name}:$month") }
+        val last = statement.rows.maxOf { it.date }
+        statement.closing?.let { ledger.addBalance(account, it, Util.startOf(last), "stmt:${account.name}:${YearMonth.from(last)}") }
         ledger.rebuild()
-        return result
+        return Recon(matched, missing, extra)
     }
 
-    /** Adds statement rows that no SMS recorded. */
+    /** Adds statement rows no SMS recorded, with the statement's own date, time, fee and TrxID. */
     suspend fun addMissing(account: Account, rows: List<StmtRow>) {
         val rules = dao.rules().associate { it.keyword to it.category }
         for (r in rows) {
             val direction = if (r.amount < 0) Direction.OUT else Direction.IN
-            val desc = r.desc.ifBlank { null }
+            val name = r.desc.replace(TRX_TEXT, " ").replace(Regex("\\s+"), " ").trim(' ', '/').ifBlank { null }
+            val time = r.time?.let { Util.startOf(r.date) + it.toSecondOfDay() * 1000L } ?: (Util.startOf(r.date) + NOON_MS)
             dao.insertTxn(
                 TxnEntity(
-                    account = account.name, direction = direction.name, amount = abs(r.amount),
-                    category = Categorizer.categorize(account, direction, r.desc, desc, rules, SmsParser.tagFor(direction, r.desc)),
-                    counterparty = desc?.take(40), timestamp = Util.startOf(r.date) + NOON_MS,
-                    source = TxnSource.STATEMENT, body = r.desc,
-                    dedupeKey = "s:" + Util.sha1("${account.name}|${r.date}|${r.amount}|${r.desc}"),
+                    account = account.name, direction = direction.name, amount = abs(r.amount), fee = r.fee,
+                    balanceAfter = r.balance, trxId = r.trxId,
+                    category = Categorizer.categorize(account, direction, r.desc, name, rules, SmsParser.tagFor(direction, r.desc)),
+                    counterparty = name?.take(40), timestamp = time, source = TxnSource.STATEMENT, body = r.desc,
+                    // A TrxID is unique per account; otherwise identify the row by its contents.
+                    dedupeKey = r.trxId?.let { "trx:${account.name}:$it" }
+                        ?: ("s:" + Util.sha1("${account.name}|${r.date}|${r.time}|${r.amount}|${r.desc}")),
                 ),
             )
         }
@@ -139,5 +154,6 @@ class StatementRepository(
     private companion object {
         const val REMINDER_DAY = 10
         const val NOON_MS = 12 * 60 * 60 * 1000L
+        val TRX_TEXT = Regex("(?i)trx\\s*id\\s*[:#]?\\s*[A-Z0-9]+")
     }
 }

@@ -103,6 +103,19 @@ class LedgerRepository(
                 val key = keyFor(r.account, body)
                 dao.deleteUnmatched("u:$key")
                 val category = Categorizer.categorize(r.account, r.direction, body, r.counterparty, rules(), r.tag)
+                // Already added from a statement (same TrxID)? Upgrade that row with the SMS details.
+                val fromStatement = r.trxId?.let { dao.txnByTrxId(r.account.name, it) }?.takeIf { it.source == TxnSource.STATEMENT }
+                if (fromStatement != null) {
+                    dao.updateTxn(
+                        fromStatement.copy(
+                            fee = r.fee, balanceAfter = r.balance, counterparty = r.counterparty ?: fromStatement.counterparty,
+                            category = if (fromStatement.categoryLocked) fromStatement.category else category,
+                            timestamp = timestamp, receivedAt = receivedAt, source = TxnSource.SMS, sender = sender, body = body,
+                        ),
+                    )
+                    r.balance?.let { addBalance(r.account, it, timestamp, "t:$key") }
+                    return Outcome.ADDED
+                }
                 val id = dao.insertTxn(
                     TxnEntity(
                         account = r.account.name, direction = r.direction.name, amount = r.amount, fee = r.fee,

@@ -51,7 +51,7 @@ fun StatementsCard(month: YearMonth, saved: List<StatementEntity>, onUpload: () 
         Row(verticalAlignment = Alignment.CenterVertically) {
             DotIcon(DotIcons.LOG, 14.dp, c.red)
             Spacer(Modifier.width(10.dp))
-            Caption("STATEMENT · ${Fmt.monthLabel(month)}", color = c.text)
+            Caption("Statement · ${Fmt.monthLabel(month)}", color = c.text)
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier.size(36.dp).clip(CircleShape).background(c.red).tap(onUpload),
@@ -139,7 +139,13 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         DotIcon(DotIcons.LOG, 14.dp, c.red)
         Spacer(Modifier.width(10.dp))
-        Caption("${s.account.label} · ${st.month?.let { Fmt.monthLabel(it) } ?: ""}", color = c.text)
+        val months = st.months
+        val period = when {
+            months.isEmpty() -> ""
+            months.size == 1 -> Fmt.monthLabel(months.first())
+            else -> "${months.first().month.name.lowercase().replaceFirstChar { it.uppercase() }.take(3)} – ${Fmt.monthLabel(months.last())}"
+        }
+        Caption("${s.account.label} · $period · ${st.rows.size} rows", color = c.text)
     }
     Spacer(Modifier.height(18.dp))
     Row {
@@ -170,7 +176,7 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
     if (r.missing.isNotEmpty()) {
         Spacer(Modifier.height(22.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Caption("Not in app", color = c.red)
+            Caption("Not in app · ${r.missing.size}", color = c.red)
             Spacer(Modifier.weight(1f))
             Pill("Add all", true, { vm.addMissing(s.account, r.missing) })
         }
@@ -179,7 +185,7 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Body(row.desc.ifBlank { "—" }, size = 14.sp, maxLines = 1)
-                    Caption(Fmt.epochDay(row.date.toEpochDay()), size = 12.sp)
+                    Caption(Fmt.epochDay(row.date.toEpochDay()) + (row.time?.let { " · %02d:%02d".format(it.hour, it.minute) } ?: ""), size = 12.sp)
                 }
                 Body((if (row.amount < 0) "−" else "+") + Fmt.money(abs(row.amount)), size = 14.sp,
                     color = if (row.amount < 0) c.text else c.red)
