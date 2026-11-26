@@ -1,5 +1,6 @@
 package app.dotledger.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -32,13 +33,15 @@ data class TxnEntity(
     val category: String,
     val note: String? = null,
     val timestamp: Long,
-    /** "SMS" or "MANUAL" */
+    /** One of [TxnSource]. */
     val source: String,
     val sender: String? = null,
     val body: String? = null,
     val dedupeKey: String,
     /** Soft delete, so a re-import never brings a deleted SMS back. */
     val deleted: Boolean = false,
+    /** Set when the user picks a category; rebuilds never overwrite it. */
+    @ColumnInfo(defaultValue = "0") val categoryLocked: Boolean = false,
 )
 
 @Entity(tableName = "balances", indices = [Index(value = ["dedupeKey"], unique = true), Index("account")])
@@ -64,7 +67,7 @@ data class UnmatchedEntity(
 @Entity(tableName = "dues", indices = [Index(value = ["dedupeKey"], unique = true)])
 data class DueEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    /** LOAN, DPS or CUSTOM */
+    /** One of [DueKind]. */
     val kind: String,
     val title: String,
     /** installment / monthly amount, paisa */
@@ -79,6 +82,30 @@ data class DueEntity(
     val dedupeKey: String,
     /** "<nextDue>:<stage>" of the last reminder sent, so each one fires once */
     val lastNotified: String? = null,
+    /** Stopped by the user; rebuilds keep it inactive. */
+    @ColumnInfo(defaultValue = "0") val userStopped: Boolean = false,
+    /** Repeat interval in days; 0 = monthly. */
+    @ColumnInfo(defaultValue = "0") val everyDays: Int = 0,
+)
+
+/** A DPS provider's own SMS (e.g. IDLC): an installment confirmation or a maturity notice. */
+@Entity(tableName = "dps_events", indices = [Index(value = ["dedupeKey"], unique = true)])
+data class DpsEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** "IDLC" */
+    val provider: String,
+    /** INSTALLMENT or MATURED */
+    val type: String,
+    /** installment or maturity amount, paisa */
+    val amount: Long,
+    /** DPS balance after the installment, paisa */
+    val balance: Long? = null,
+    /** true weekly, false monthly, null not stated */
+    val weekly: Boolean? = null,
+    /** last 4 digits of the DPS account */
+    val accountTail: String? = null,
+    val timestamp: Long,
+    val dedupeKey: String,
 )
 
 /** Result of matching one uploaded statement (one account, one month). */

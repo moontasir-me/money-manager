@@ -255,6 +255,14 @@ class SmsParserTest {
         assertNull("a date is not a counterparty", t.counterparty)
     }
 
+    @Test fun loanRepaidWording() {
+        val b = "Tk 1,152.41 has been repaid for your City Bank Digital Loan from your bKash Account. Balance Tk 320.10. TrxID DKP1A2B3C4"
+        val t = txn("bKash", b)
+        assertEquals(Direction.OUT, t.direction)
+        assertEquals(115_241L, t.amount)
+        assertEquals(TxnTag.LOAN_REPAY, t.tag)
+    }
+
     @Test fun realEblDebit() {
         val b = "AC 006***148 is debited with BDT 15000 as EBL Account Transfer on 07-NOV-26 10:45:16 PM Balance is BDT 102.57 Thanks. EBL Helpline 16230"
         val t = txn("EBL", b)

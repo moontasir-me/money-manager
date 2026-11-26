@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,17 +79,26 @@ fun HomeScreen(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.red).padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                hot.forEach { d ->
+                // At most three rows; the rest are one tap away in Upcoming.
+                hot.take(MAX_ALERTS).forEach { d ->
                     val days = d.nextDue - LocalDate.now().toEpochDay()
                     Row(Modifier.fillMaxWidth().tap { onOpenDue(d) }, verticalAlignment = Alignment.CenterVertically) {
                         DotIcon(dueIcon(d.kind), 16.dp, Color.White)
                         Spacer(Modifier.width(12.dp))
-                        Body(d.title.removePrefix("DPS · "), Modifier.weight(1f), color = Color.White,
-                            size = 15.sp, maxLines = 1)
-                        Label(Fmt.money(d.amount) + "   ", color = Color.White)
-                        DotText(if (days < 0) "!" else "${days}D", pitch = 2.4.dp, color = Color.White)
+                        Body(d.title, Modifier.weight(1f), color = Color.White, size = 15.sp, maxLines = 1)
+                        Label(Fmt.money(d.amount), color = Color.White)
+                        Spacer(Modifier.width(14.dp))
+                        Label(
+                            when {
+                                days < 0 -> "LATE"
+                                days == 0L -> "TODAY"
+                                else -> "${days}D"
+                            },
+                            Modifier.width(44.dp), color = Color.White,
+                        )
                     }
                 }
+                if (hot.size > MAX_ALERTS) Label("+${hot.size - MAX_ALERTS} MORE BELOW", color = Color.White.copy(alpha = 0.8f), size = 10.sp)
             }
         }
 
@@ -104,11 +115,15 @@ fun HomeScreen(
                     Row(Modifier.fillMaxWidth()) {
                         Label("BALANCE", color = c.inkDim)
                         Spacer(Modifier.weight(1f))
-                        Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
-                            DotRing(f, Modifier.size(84.dp), rings = 3)
+                        Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+                            DotRing(f, Modifier.size(92.dp), rings = 3)
                             if (summary.income > 0) {
-                                DotText("${(f * 100).toInt().coerceAtMost(999)}%", pitch = 1.6.dp,
-                                    color = if (f > 1f) c.red else c.onInk)
+                                // Plain mono text: at this size dot glyphs blur.
+                                Text(
+                                    "${(f * 100).toInt().coerceAtMost(999)}%",
+                                    color = if (f > 1f) c.red else c.onInk,
+                                    fontFamily = Mono, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                )
                             }
                         }
                     }
@@ -213,8 +228,8 @@ private fun DueRow(d: DueEntity, onClick: () -> Unit) {
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Body(d.title.removePrefix("DPS · "), maxLines = 1)
-            Label(Fmt.money(d.amount), size = 10.sp)
+            Body(d.title, maxLines = 1)
+            Label(d.subtitle(), size = 10.sp)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             DotText(LocalDate.ofEpochDay(d.nextDue).dayOfMonth.toString().padStart(2, '0'), pitch = 2.6.dp,
@@ -255,3 +270,5 @@ private fun AccountCard(
         else DotBar(0f, dots = 16, dot = 5.dp)
     }
 }
+
+private const val MAX_ALERTS = 3

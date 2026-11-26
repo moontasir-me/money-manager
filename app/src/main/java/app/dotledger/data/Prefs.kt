@@ -58,6 +58,11 @@ class Prefs(context: Context) {
         get() = sp.getString("stmt_reminder", "") ?: ""
         set(v) = sp.edit().putString("stmt_reminder", v).apply()
 
+    /** Data-format version the stored entries were last rebuilt for. */
+    var rebuiltFor: Int
+        get() = sp.getInt("rebuilt_for", 0)
+        set(v) = sp.edit().putInt("rebuilt_for", v).apply()
+
     fun customCats(d: Direction): List<String> =
         (sp.getString("cats_${d.name}", "") ?: "").split('\n').filter { it.isNotBlank() }
 

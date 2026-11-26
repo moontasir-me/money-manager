@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [TxnEntity::class, BalanceEntity::class, UnmatchedEntity::class, RuleEntity::class, DueEntity::class, StatementEntity::class],
-    version = 3,
+    entities = [TxnEntity::class, BalanceEntity::class, UnmatchedEntity::class, RuleEntity::class, DueEntity::class, StatementEntity::class, DpsEventEntity::class],
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -17,7 +17,22 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "ledger.db").addMigrations(M1_2, M2_3).build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "ledger.db").addMigrations(M1_2, M2_3, M3_4).build()
+
+        /** 1.4 → 1.5: user overrides survive a rebuild; weekly dues; DPS provider SMS. */
+        private val M3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `txns` ADD COLUMN `categoryLocked` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `dues` ADD COLUMN `userStopped` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `dues` ADD COLUMN `everyDays` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `dps_events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`provider` TEXT NOT NULL, `type` TEXT NOT NULL, `amount` INTEGER NOT NULL, `balance` INTEGER, " +
+                        "`weekly` INTEGER, `accountTail` TEXT, `timestamp` INTEGER NOT NULL, `dedupeKey` TEXT NOT NULL)",
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_dps_events_dedupeKey` ON `dps_events` (`dedupeKey`)")
+            }
+        }
 
         /** 1.2 → 1.3: statement match results. */
         private val M2_3 = object : Migration(2, 3) {

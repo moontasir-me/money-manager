@@ -1,0 +1,69 @@
+package app.dotledger.sms
+
+import java.math.RoundingMode
+
+/**
+ * SMS sent by a DPS provider itself, e.g. IDLC:
+ *  - "BDT 1,000 has been successfully deposited as installment in your IDLC Weekly DPS A/C 0152…3272.
+ *     Current Balance is BDT 23,000."
+ *  - "Dear Client, maturity amount of BDT 26,505.75 against your IDLC Weekly DPS …"
+ * Matched by content, so it works whatever the sender ID is. Only the last 4 digits of the account are kept.
+ */
+object DpsSms {
+
+    sealed interface Event {
+        val provider: String
+        val weekly: Boolean?
+
+        data class Installment(
+            override val provider: String,
+            val amount: Long,
+            val balance: Long?,
+            override val weekly: Boolean?,
+            val accountTail: String?,
+        ) : Event
+
+        data class Matured(override val provider: String, val amount: Long, override val weekly: Boolean?) : Event
+    }
+
+    private const val MONEY = "([0-9][0-9,]*(?:\\.[0-9]{1,2})?)"
+    private const val PLAN = "([A-Za-z]+)\\s+(?:(weekly|monthly)\\s+)?DPS"
+
+    private val INSTALLMENT = Regex(
+        "(?i)(?:BDT|Tk)\\.?\\s*$MONEY\\s+(?:has\\s+been\\s+)?(?:successfully\\s+)?deposited\\s+as\\s+installment\\s+" +
+            "(?:in|to)\\s+your\\s+$PLAN(?:\\s+A/?C\\s*(?:no\\.?)?\\s*[:#]?\\s*([0-9X*]+))?",
+    )
+    private val BALANCE = Regex("(?i)balance\\s+(?:is\\s+)?(?:BDT|Tk)\\.?\\s*$MONEY")
+    private val MATURITY = Regex("(?i)maturity\\s+amount\\s+of\\s+(?:BDT|Tk)\\.?\\s*$MONEY\\s+against\\s+your\\s+$PLAN")
+
+    fun parse(body: String): Event? {
+        val text = body.replace(Regex("\\s+"), " ")
+        INSTALLMENT.find(text)?.let { m ->
+            val amount = paisa(m.groupValues[1]) ?: return null
+            return Event.Installment(
+                provider = m.groupValues[2].uppercase(),
+                amount = amount,
+                balance = BALANCE.find(text, m.range.last)?.groupValues?.get(1)?.let(::paisa),
+                weekly = frequency(m.groupValues[3]),
+                accountTail = m.groupValues[4].takeLast(4).ifEmpty { null },
+            )
+        }
+        MATURITY.find(text)?.let { m ->
+            val amount = paisa(m.groupValues[1]) ?: return null
+            return Event.Matured(m.groupValues[2].uppercase(), amount, frequency(m.groupValues[3]))
+        }
+        return null
+    }
+
+    /** "IDLC Finance PLC" → "IDLC": the provider key shared by bKash payment SMS and provider SMS. */
+    fun providerOf(name: String): String = name.trim().split(Regex("\\s+")).first().uppercase()
+
+    private fun frequency(word: String): Boolean? = when (word.lowercase()) {
+        "weekly" -> true
+        "monthly" -> false
+        else -> null
+    }
+
+    private fun paisa(s: String): Long? =
+        s.replace(",", "").toBigDecimalOrNull()?.movePointRight(2)?.setScale(0, RoundingMode.HALF_UP)?.toLong()
+}

@@ -3,6 +3,7 @@ package app.dotledger.ui
 import java.time.Instant
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -138,44 +139,62 @@ fun BalanceTrendCard(all: List<BalanceEntity>) {
         }
     }
     if (points.isEmpty()) return
-    val line = c.text
+
+    val cols = 30          // three days per column
+    val rows = 8
+    val values = remember(points) { (0 until cols).map { points[minOf(points.lastIndex, it * 3 + 2)] } }
+    val high = values.max()
+    val low = values.min()
+    val change = points.last() - points.first()
+    val top = c.text
+    val fill = c.text.copy(alpha = 0.28f)
     val red = c.red
     val off = c.faint
+
     NCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             DotIcon(DotIcons.HOME, 14.dp, c.red)
-            Spacer(Modifier.weight(1f))
-            Label("90D", size = 9.sp)
+            Spacer(Modifier.width(10.dp))
+            Label("BALANCE · 90 DAYS", color = c.text)
         }
-        Spacer(Modifier.height(18.dp))
-        val cols = 45
-        val rows = 10
-        Canvas(Modifier.fillMaxWidth().height(100.dp)) {
-            val step = size.width / cols
-            val rowStep = size.height / rows
-            val r = minOf(step, rowStep) * 0.34f
-            // two days per column
-            val vals = (0 until cols).map { points[minOf(points.lastIndex, it * 2 + 1)] }
-            val lo = vals.min()
-            val hi = vals.max()
-            val span = (hi - lo).coerceAtLeast(1L)
-            vals.forEachIndexed { i, v ->
-                val level = ((v - lo).toDouble() / span * (rows - 1)).roundToInt()
-                for (j in 0 until rows) {
-                    val color = when {
-                        j == level -> if (i == cols - 1) red else line
-                        j < level -> off
-                        else -> null
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Body(Fmt.whole(points.last()), size = 22.sp)
+            Spacer(Modifier.width(10.dp))
+            Label((if (change >= 0) "+" else "−") + Fmt.whole(change), color = if (change >= 0) c.text else c.red)
+        }
+        Spacer(Modifier.height(16.dp))
+        Row {
+            // Filled dot columns: the top dot marks the value, today is red.
+            Canvas(Modifier.weight(1f).height(96.dp)) {
+                val step = size.width / cols
+                val rowStep = size.height / rows
+                val r = minOf(step, rowStep) * 0.32f
+                val span = (high - low).coerceAtLeast(1L)
+                values.forEachIndexed { i, v ->
+                    val level = ((v - low).toDouble() / span * (rows - 1)).roundToInt()
+                    val today = i == cols - 1
+                    for (j in 0 until rows) {
+                        val color = when {
+                            j == level -> if (today) red else top
+                            j < level -> if (today) red.copy(alpha = 0.35f) else fill
+                            else -> off
+                        }
+                        drawCircle(color, r, Offset(step * i + step / 2, size.height - rowStep * j - rowStep / 2))
                     }
-                    if (color != null) drawCircle(color, r, Offset(step * i + step / 2, size.height - rowStep * j - rowStep / 2))
                 }
             }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.height(96.dp), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
+                Label(Fmt.whole(high), size = 9.sp)
+                Label(Fmt.whole(low), size = 9.sp)
+            }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         Row {
-            Label(Fmt.whole(points.first()))
+            Label(Fmt.epochDay(LocalDate.now().minusDays(89).toEpochDay()), size = 9.sp)
             Spacer(Modifier.weight(1f))
-            Label(Fmt.whole(points.last()), color = c.text)
+            Label("TODAY", size = 9.sp, color = c.red)
         }
     }
 }

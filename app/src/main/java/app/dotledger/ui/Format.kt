@@ -1,6 +1,8 @@
 package app.dotledger.ui
 
 import app.dotledger.data.BalanceEntity
+import app.dotledger.data.DueEntity
+import app.dotledger.data.DueKind
 import app.dotledger.data.TxnEntity
 import app.dotledger.model.Account
 import app.dotledger.model.Categories
@@ -109,3 +111,14 @@ fun accountBalances(txns: List<TxnEntity>, latest: List<BalanceEntity>): Map<Acc
 
 /** Per-call phone charges: kept for the phone balance, hidden from the main lists. */
 fun TxnEntity.isMicro(): Boolean = acc() == Account.PHONE && category == Categories.CALL
+
+/** "WEEKLY · 1,000 · SAVED 26,000" for DPS, "500.00 LEFT" for loans, the amount otherwise. */
+fun DueEntity.subtitle(): String = when (kind) {
+    DueKind.DPS -> listOf(
+        if (everyDays == 7) "WEEKLY" else if (everyDays > 0) "EVERY $everyDays DAYS" else "MONTHLY",
+        Fmt.whole(amount),
+        "SAVED ${Fmt.whole(paid)}",
+    ).joinToString(" · ")
+    DueKind.LOAN -> Fmt.money(amount) + (principal?.let { " · ${Fmt.whole((it - paid).coerceAtLeast(0))} LEFT" } ?: "")
+    else -> Fmt.money(amount) + if (everyDays == 7) " · WEEKLY" else ""
+}
