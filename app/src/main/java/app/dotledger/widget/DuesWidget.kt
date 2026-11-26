@@ -13,7 +13,8 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Bundle
 import android.widget.RemoteViews
-import app.dotledger.LedgerApp
+import app.dotledger.container
+import app.dotledger.data.DueKind
 import app.dotledger.MainActivity
 import app.dotledger.R
 import app.dotledger.data.DueEntity
@@ -43,18 +44,22 @@ class DuesWidget : AppWidgetProvider() {
     }
 
     companion object {
-        /** Re-draws every placed widget. Safe to call from any coroutine. */
+        /** Re-draws every placed widget. Safe to call from any coroutine; never throws. */
         suspend fun refresh(context: Context) {
+            runCatching { draw(context) }
+        }
+
+        private suspend fun draw(context: Context) {
             val ctx = context.applicationContext
             val manager = AppWidgetManager.getInstance(ctx)
             val ids = manager.getAppWidgetIds(ComponentName(ctx, DuesWidget::class.java))
             if (ids.isEmpty()) return
-            val repo = (ctx as LedgerApp).repo
-            val dues = runCatching { repo.dao.activeDues() }.getOrDefault(emptyList())
-            val loan = dues.filter { it.kind == "LOAN" }.minByOrNull { it.nextDue }
-            val dps = dues.filter { it.kind == "DPS" }.minByOrNull { it.nextDue }
+            val container = ctx.container
+            val dues = runCatching { container.dao.activeDues() }.getOrDefault(emptyList())
+            val loan = dues.filter { it.kind == DueKind.LOAN }.minByOrNull { it.nextDue }
+            val dps = dues.filter { it.kind == DueKind.DPS }.minByOrNull { it.nextDue }
             // "system" → light bitmap for day, dark bitmap for night; a forced app theme uses it for both.
-            val forced = when (repo.prefs.theme.value) { "dark" -> true; "light" -> false; else -> null }
+            val forced = when (container.prefs.theme.value) { "dark" -> true; "light" -> false; else -> null }
             val open = PendingIntent.getActivity(
                 ctx, 1, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

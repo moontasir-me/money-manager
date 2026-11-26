@@ -1,5 +1,7 @@
 package app.dotledger.ui
 
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,8 +33,8 @@ fun StatsScreen(vm: MainVm) {
     val txns by vm.txns.collectAsStateWithLifecycle()
     val allBalances by vm.allBalances.collectAsStateWithLifecycle()
     val saved by vm.statements.collectAsStateWithLifecycle()
-    val upload = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    val upload = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
     ) { uri -> if (uri != null) vm.openStatement(uri) }
     var monthStr by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val month = YearMonth.parse(monthStr)

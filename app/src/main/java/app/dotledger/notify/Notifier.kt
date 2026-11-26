@@ -16,7 +16,8 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import app.dotledger.LedgerApp
+import app.dotledger.container
+import app.dotledger.widget.DuesWidget
 import app.dotledger.MainActivity
 import app.dotledger.R
 import java.util.concurrent.TimeUnit
@@ -26,7 +27,6 @@ object Notifier {
     private const val CH_ACTIVITY = "activity"
 
     fun createChannels(ctx: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CH_DUES, "Payment reminders", NotificationManager.IMPORTANCE_HIGH)
@@ -38,7 +38,7 @@ object Notifier {
         )
     }
 
-    fun allowed(ctx: Context) = Build.VERSION.SDK_INT < 33 ||
+    fun allowed(ctx: Context) = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     fun reminder(ctx: Context, id: Long, title: String, text: String) = post(ctx, CH_DUES, (10_000 + id).toInt(), title, text)
@@ -46,7 +46,7 @@ object Notifier {
         post(ctx, CH_ACTIVITY, (System.currentTimeMillis() % 100_000).toInt() + 200_000, title, text)
 
     /** Opens the Stats tab, where statements are uploaded. */
-    fun statement(ctx: Context, title: String, text: String) = post(ctx, CH_DUES, 300_000, title, text, tab = 2)
+    fun statement(ctx: Context, title: String, text: String) = post(ctx, CH_DUES, 300_000, title, text, tab = MainActivity.TAB_STATS)
 
     private fun post(ctx: Context, channel: String, id: Int, title: String, text: String, tab: Int = -1) {
         if (!allowed(ctx)) return
@@ -74,9 +74,10 @@ object Notifier {
 /** Runs twice a day; each reminder stage fires once (3 days before, 1 day before, on the day, overdue). */
 class DueWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
-        (applicationContext as LedgerApp).repo.checkDues()
-        (applicationContext as LedgerApp).repo.checkStatementReminder()
-        runCatching { app.dotledger.widget.DuesWidget.refresh(applicationContext) }
+        val container = applicationContext.container
+        container.dues.sendDueReminders()
+        container.statements.sendMonthlyReminder()
+        DuesWidget.refresh(applicationContext)
         return Result.success()
     }
 

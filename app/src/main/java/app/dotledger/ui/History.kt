@@ -1,5 +1,6 @@
 package app.dotledger.ui
 
+import java.time.Instant
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Column
@@ -125,12 +126,12 @@ fun BalanceTrendCard(all: List<BalanceEntity>) {
         val latest = HashMap<String, Long>()
         var idx = 0
         // seed with balances before the window
-        while (idx < rows.size && java.time.Instant.ofEpochMilli(rows[idx].timestamp).atZone(zone).toLocalDate() < start) {
+        while (idx < rows.size && Instant.ofEpochMilli(rows[idx].timestamp).atZone(zone).toLocalDate() < start) {
             latest[rows[idx].account] = rows[idx].amount; idx++
         }
         (0 until 90).map { d ->
             val day = start.plusDays(d.toLong())
-            while (idx < rows.size && !java.time.Instant.ofEpochMilli(rows[idx].timestamp).atZone(zone).toLocalDate().isAfter(day)) {
+            while (idx < rows.size && !Instant.ofEpochMilli(rows[idx].timestamp).atZone(zone).toLocalDate().isAfter(day)) {
                 latest[rows[idx].account] = rows[idx].amount; idx++
             }
             latest.values.sum()

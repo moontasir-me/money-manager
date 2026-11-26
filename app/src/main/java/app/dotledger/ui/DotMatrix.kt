@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.dotledger.data.DueKind
 import app.dotledger.ui.theme.N
 
 /** 5x7 dot-matrix glyphs, drawn as circles – the Nothing "Ndot" look without bundling a font. */
@@ -134,4 +135,11 @@ fun DotText(
             }
         }
     }
+}
+
+/** Icon for a due's kind: bank for loans, vault for DPS, bell for reminders. */
+fun dueIcon(kind: String): Array<String> = when (kind) {
+    DueKind.LOAN -> DotIcons.LOAN
+    DueKind.DPS -> DotIcons.DPS
+    else -> DotIcons.BELL
 }

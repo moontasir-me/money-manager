@@ -1,0 +1,100 @@
+package app.dotledger.data
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/** Values of [TxnEntity.source]. */
+object TxnSource {
+    const val SMS = "SMS"
+    const val MANUAL = "MANUAL"
+    const val STATEMENT = "STATEMENT"
+}
+
+/** Values of [DueEntity.kind]. */
+object DueKind {
+    const val LOAN = "LOAN"
+    const val DPS = "DPS"
+    const val CUSTOM = "CUSTOM"
+}
+
+@Entity(tableName = "txns", indices = [Index(value = ["dedupeKey"], unique = true), Index("timestamp")])
+data class TxnEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val account: String,
+    val direction: String,
+    /** paisa */
+    val amount: Long,
+    val fee: Long = 0,
+    val balanceAfter: Long? = null,
+    val counterparty: String? = null,
+    val trxId: String? = null,
+    val category: String,
+    val note: String? = null,
+    val timestamp: Long,
+    /** "SMS" or "MANUAL" */
+    val source: String,
+    val sender: String? = null,
+    val body: String? = null,
+    val dedupeKey: String,
+    /** Soft delete, so a re-import never brings a deleted SMS back. */
+    val deleted: Boolean = false,
+)
+
+@Entity(tableName = "balances", indices = [Index(value = ["dedupeKey"], unique = true), Index("account")])
+data class BalanceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val account: String,
+    val amount: Long,
+    val timestamp: Long,
+    val dedupeKey: String,
+)
+
+@Entity(tableName = "unmatched", indices = [Index(value = ["dedupeKey"], unique = true)])
+data class UnmatchedEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val account: String,
+    val sender: String,
+    val body: String,
+    val timestamp: Long,
+    val dedupeKey: String,
+)
+
+/** An upcoming payment: a loan installment, a DPS, or a manual reminder. Dates are epoch days. */
+@Entity(tableName = "dues", indices = [Index(value = ["dedupeKey"], unique = true)])
+data class DueEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** LOAN, DPS or CUSTOM */
+    val kind: String,
+    val title: String,
+    /** installment / monthly amount, paisa */
+    val amount: Long,
+    val firstDue: Long,
+    val nextDue: Long,
+    /** loans only */
+    val principal: Long? = null,
+    val paid: Long = 0,
+    val active: Boolean = true,
+    val createdAt: Long,
+    val dedupeKey: String,
+    /** "<nextDue>:<stage>" of the last reminder sent, so each one fires once */
+    val lastNotified: String? = null,
+)
+
+/** Result of matching one uploaded statement (one account, one month). */
+@Entity(tableName = "statements", indices = [Index(value = ["account", "month"], unique = true)])
+data class StatementEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val account: String,
+    /** "2026-10" */
+    val month: String,
+    val rows: Int,
+    val matched: Int,
+    val missing: Int,
+    val extra: Int,
+    val closing: Long?,
+    val importedAt: Long,
+)
+
+@Entity(tableName = "rules")
+data class RuleEntity(@PrimaryKey val keyword: String, val category: String)

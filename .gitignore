@@ -1,13 +1,22 @@
-.gradle/
+# Build output
 build/
-app/build/
-local.properties
-keystore.properties
-keystore/
-*.apk
-.idea/
+.gradle/
 .kotlin/
-preview/
+
+# Local machine config
+local.properties
+.idea/
+.vscode/
+*.iml
+.DS_Store
+
+# Signing — never commit
+keystore/
+keystore.properties
 *.jks
 *.keystore
-.DS_Store
+
+# Artifacts
+*.apk
+*.aab
+preview/
