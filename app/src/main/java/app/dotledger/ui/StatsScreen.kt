@@ -29,7 +29,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
-fun StatsScreen(vm: MainVm) {
+fun StatsScreen(vm: MainVm, onOpenMonth: (YearMonth) -> Unit) {
     val txns by vm.txns.collectAsStateWithLifecycle()
     val allBalances by vm.allBalances.collectAsStateWithLifecycle()
     val saved by vm.statements.collectAsStateWithLifecycle()
@@ -72,9 +72,11 @@ fun StatsScreen(vm: MainVm) {
         item { MonthsCard(txns, month) { monthStr = it.toString() } }
         item { MonthSwitcher(month) { monthStr = it.toString() } }
         item {
-            NCard(Modifier.fillMaxWidth()) {
+            NCard(Modifier.fillMaxWidth(), onClick = { onOpenMonth(month) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     DotIcon(DotIcons.OUT, 14.dp, N.c.red)
+                    Spacer(Modifier.weight(1f))
+                    Caption("Tap for monthly summary", size = 12.sp)
                 }
                 Spacer(Modifier.height(18.dp))
                 AmountDots(data.summary.spent, pitch = 6.dp, fracColor = N.c.red, prefixColor = N.c.red)

@@ -265,8 +265,11 @@ data class AppTx(val id: Long, val date: LocalDate, val amount: Long, val fee: L
 
 data class Recon(
     val matched: Int,
+    /** Rows not in the app that need a look (after automatic adds, these are the ambiguous ones). */
     val missing: List<StmtRow>,
     val extra: List<AppTx>,
+    /** Rows added automatically from the statement. */
+    val added: Int = 0,
 )
 
 /**

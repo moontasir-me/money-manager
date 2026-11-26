@@ -49,16 +49,21 @@ object Notifier {
     fun activity(ctx: Context, title: String, text: String) =
         post(ctx, CH_ACTIVITY, (System.currentTimeMillis() % 100_000).toInt() + 200_000, title, text)
 
+    /** Opens that month's detail. */
+    fun summary(ctx: Context, month: java.time.YearMonth, title: String, text: String) =
+        post(ctx, CH_ACTIVITY, 300_001, title, text, tab = MainActivity.TAB_STATS, month = month.toString())
+
     /** Opens the Stats tab, where statements are uploaded. */
     fun statement(ctx: Context, title: String, text: String) = post(ctx, CH_DUES, 300_000, title, text, tab = MainActivity.TAB_STATS)
 
-    private fun post(ctx: Context, channel: String, id: Int, title: String, text: String, tab: Int = -1) {
+    private fun post(ctx: Context, channel: String, id: Int, title: String, text: String, tab: Int = -1, month: String? = null) {
         if (!allowed(ctx)) return
         val intent = Intent(ctx, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (tab >= 0) intent.putExtra(MainActivity.EXTRA_TAB, tab)
+        if (month != null) intent.putExtra(MainActivity.EXTRA_MONTH, month)
         val open = PendingIntent.getActivity(
-            ctx, if (tab >= 0) 10 + tab else 0, intent,
+            ctx, if (month != null) 20 else if (tab >= 0) 10 + tab else 0, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(ctx, channel)
@@ -83,6 +88,7 @@ class DueWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, p
             PackageManager.PERMISSION_GRANTED
         if (canReadSms) runCatching { container.ledger.syncRecent(applicationContext.contentResolver) }
         container.dues.sendDueReminders()
+        container.statements.sendMonthlySummary()
         container.statements.sendMonthlyReminder()
         DuesWidget.refresh(applicationContext)
         return Result.success()

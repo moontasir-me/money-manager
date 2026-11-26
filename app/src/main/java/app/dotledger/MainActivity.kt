@@ -58,6 +58,8 @@ import app.dotledger.ui.DueSheet
 import app.dotledger.ui.HomeScreen
 import app.dotledger.ui.LogScreen
 import app.dotledger.ui.MainVm
+import app.dotledger.ui.MonthDetailScreen
+import java.time.YearMonth
 import app.dotledger.ui.SetupScreen
 import app.dotledger.ui.StatementSheet
 import app.dotledger.ui.StatsScreen
@@ -71,6 +73,9 @@ class MainActivity : ComponentActivity() {
 
     /** Tab requested by a notification tap; consumed by the UI. */
     private val requestedTab = mutableStateOf<Int?>(null)
+
+    /** Month whose summary a notification asked to open ("2026-11"). */
+    private val requestedMonth = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +98,8 @@ class MainActivity : ComponentActivity() {
                 AppRoot(
                     requestedTab = requestedTab.value,
                     onTabHandled = { requestedTab.value = null },
+                    requestedMonth = requestedMonth.value,
+                    onMonthHandled = { requestedMonth.value = null },
                     onAppInfo = ::openAppInfo,
                 )
             }
@@ -106,6 +113,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { requestedTab.value = it }
+        intent?.getStringExtra(EXTRA_MONTH)?.let { requestedMonth.value = it }
     }
 
     private fun openAppInfo() {
@@ -114,6 +122,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_TAB = "tab"
+        const val EXTRA_MONTH = "month"
         const val TAB_STATS = 2
     }
 }
@@ -127,6 +136,8 @@ private val TABS = listOf(DotIcons.HOME, DotIcons.LOG, DotIcons.STATS, DotIcons.
 private fun AppRoot(
     requestedTab: Int?,
     onTabHandled: () -> Unit,
+    requestedMonth: String?,
+    onMonthHandled: () -> Unit,
     onAppInfo: () -> Unit,
     vm: MainVm = viewModel(),
 ) {
@@ -135,6 +146,13 @@ private fun AppRoot(
     var openTxn by remember { mutableStateOf<TxnEntity?>(null) }
     var adding by remember { mutableStateOf(false) }
     var dueEditor by remember { mutableStateOf<DueEditor?>(null) }
+    var detailMonth by remember { mutableStateOf<YearMonth?>(null) }
+    LaunchedEffect(requestedMonth) {
+        if (requestedMonth != null) {
+            detailMonth = runCatching { YearMonth.parse(requestedMonth) }.getOrNull()
+            onMonthHandled()
+        }
+    }
 
     LaunchedEffect(requestedTab) {
         if (requestedTab != null) {
@@ -197,9 +215,10 @@ private fun AppRoot(
                     onOpenTxn = { openTxn = it },
                     onViewAll = { logFilter = null; tab = 1 },
                     onOpenDue = { dueEditor = DueEditor(it) },
+                    onOpenMonth = { detailMonth = it },
                 )
                 1 -> LogScreen(vm, logFilter, { logFilter = it }, { openTxn = it })
-                MainActivity.TAB_STATS -> StatsScreen(vm)
+                MainActivity.TAB_STATS -> StatsScreen(vm) { detailMonth = it }
                 else -> SetupScreen(vm, askSms, askPhone, checkPhone, onAppInfo, askNotif)
             }
         }
@@ -215,6 +234,9 @@ private fun AppRoot(
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
+
+    // Month summary opens over everything, dock included.
+    detailMonth?.let { MonthDetailScreen(vm, it) { detailMonth = null } }
 
     // --- sheets ---
     openTxn?.let { TxnSheet(vm, it) { openTxn = null } }

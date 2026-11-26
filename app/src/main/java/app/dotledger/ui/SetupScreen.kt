@@ -163,7 +163,7 @@ fun SetupScreen(
             Column(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 DotText("LEDGER", pitch = 2.dp, color = N.c.dim)
                 Spacer(Modifier.height(6.dp))
-                Caption("Version 1.8 · offline", size = 12.sp)
+                Caption("Version 1.9 · offline", size = 12.sp)
             }
         }
     }
