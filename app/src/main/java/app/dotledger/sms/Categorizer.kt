@@ -43,12 +43,13 @@ object Categorizer {
         body: String,
         counterparty: String?,
         rules: Map<String, String>,
-        tag: String? = null,
+        tag: TxnTag? = null,
     ): String {
         when (tag) {
-            "DPS" -> return Categories.DPS
-            "LOAN_REPAY" -> return Categories.LOAN_REPAY
-            "LOAN_IN" -> return Categories.LOAN
+            TxnTag.DPS -> return Categories.DPS
+            TxnTag.LOAN_REPAY -> return Categories.LOAN_REPAY
+            TxnTag.LOAN_IN -> return Categories.LOAN
+            null -> Unit
         }
         val cp = counterparty?.trim()?.lowercase()
         if (cp != null) rules[cp]?.let { return it }

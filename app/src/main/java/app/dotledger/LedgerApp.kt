@@ -1,19 +1,22 @@
 package app.dotledger
 
 import android.app.Application
-import app.dotledger.data.AppDatabase
-import app.dotledger.data.Prefs
-import app.dotledger.data.Repo
+import app.dotledger.data.AppContainer
 import app.dotledger.notify.DueWorker
 import app.dotledger.notify.Notifier
 
 class LedgerApp : Application() {
-    val repo: Repo by lazy { Repo(this, AppDatabase.create(this), Prefs(this)) }
+    lateinit var container: AppContainer
+        private set
 
     override fun onCreate() {
         super.onCreate()
+        container = AppContainer(this)
         Notifier.createChannels(this)
-        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(this)
         DueWorker.schedule(this)
     }
 }
+
+/** The app's dependency container, from any context. */
+val android.content.Context.container: AppContainer
+    get() = (applicationContext as LedgerApp).container

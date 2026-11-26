@@ -230,7 +230,7 @@ class SmsParserTest {
         val b = "Congratulations! DPS Payment of Tk 1,000.00 to IDLC Finance PLC is successful.  Balance Tk 4,260.14. TrxID DKN0UE9GSS at 23/11/2026 20:11"
         val t = txn("bKash", b)
         assertEquals(Direction.OUT, t.direction); assertEquals(100_000L, t.amount); assertEquals(426_014L, t.balance)
-        assertEquals("IDLC Finance PLC", t.counterparty); assertEquals("DPS", t.tag)
+        assertEquals("IDLC Finance PLC", t.counterparty); assertEquals(TxnTag.DPS, t.tag)
         assertEquals(Categories.DPS, catT(t, b))
     }
 
@@ -244,14 +244,14 @@ class SmsParserTest {
         val b = "You have received Digital Loan Tk 500.00 from City Bank. Balance Tk 611.39. TrxID DKM6S4KPLI at 22/11/2026 12:21."
         val t = txn("bKash", b)
         assertEquals(Direction.IN, t.direction); assertEquals(50_000L, t.amount); assertEquals("City Bank", t.counterparty)
-        assertEquals("LOAN_IN", t.tag); assertEquals(Categories.LOAN, catT(t, b))
+        assertEquals(TxnTag.LOAN_IN, t.tag); assertEquals(Categories.LOAN, catT(t, b))
     }
 
     @Test fun realBkashLoanRepayment() {
         val b = "Your Digital Loan Repayment of Tk 500.25 is successful. Balance Tk 90.14. TrxID DKM5SDSHNV at 22/11/2026 15:19."
         val t = txn("bKash", b)
         assertEquals(Direction.OUT, t.direction); assertEquals(50_025L, t.amount); assertEquals(9_014L, t.balance)
-        assertEquals("LOAN_REPAY", t.tag); assertEquals(Categories.LOAN_REPAY, catT(t, b))
+        assertEquals(TxnTag.LOAN_REPAY, t.tag); assertEquals(Categories.LOAN_REPAY, catT(t, b))
         assertNull("a date is not a counterparty", t.counterparty)
     }
 

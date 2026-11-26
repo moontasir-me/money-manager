@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dotledger.data.DueEntity
+import app.dotledger.data.DueKind
 import app.dotledger.data.TxnEntity
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
@@ -255,7 +257,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf(due?.title ?: "") }
     var amount by remember { mutableStateOf(due?.amount?.let { Fmt.money(it).replace(",", "") } ?: "") }
-    var next by remember { mutableStateOf(due?.nextDue ?: LocalDate.now().plusMonths(1).toEpochDay()) }
+    var next by remember { mutableLongStateOf(due?.nextDue ?: LocalDate.now().plusMonths(1).toEpochDay()) }
     var pickDate by remember { mutableStateOf(false) }
     val parsed = Fmt.parseInput(amount)
     fun close() = scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
@@ -268,7 +270,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
             if (due != null) {
                 AmountDots(due.amount, pitch = 6.dp, fracColor = N.c.red, prefixColor = N.c.red)
                 Spacer(Modifier.height(14.dp))
-                if (due.kind == "LOAN" && due.principal != null) {
+                if (due.kind == DueKind.LOAN && due.principal != null) {
                     InfoRow("BORROWED", Fmt.money(due.principal))
                     InfoRow("REPAID", Fmt.money(due.paid))
                     InfoRow("LEFT", Fmt.money((due.principal - due.paid).coerceAtLeast(0)))
@@ -279,7 +281,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             NField(title, { title = it.take(40) }, "e.g. Rent, Card bill, DPS")
             Spacer(Modifier.height(14.dp))
-            Label(if (due?.kind == "LOAN") "INSTALLMENT" else "AMOUNT")
+            Label(if (due?.kind == DueKind.LOAN) "INSTALLMENT" else "AMOUNT")
             Spacer(Modifier.height(8.dp))
             NField(amount, { s -> amount = s.filter { it.isDigit() || it == '.' }.take(12) }, "0.00",
                 keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal), mono = true)
@@ -305,7 +307,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
                 if (parsed != null && title.isNotBlank()) {
                     vm.saveDue(
                         due?.copy(title = title.trim(), amount = parsed, nextDue = next)
-                            ?: DueEntity(kind = "CUSTOM", title = title.trim(), amount = parsed, firstDue = next,
+                            ?: DueEntity(kind = DueKind.CUSTOM, title = title.trim(), amount = parsed, firstDue = next,
                                 nextDue = next, createdAt = System.currentTimeMillis(), dedupeKey = "c:" + System.nanoTime()),
                     )
                     close()

@@ -1,5 +1,7 @@
 package app.dotledger.ui
 
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -47,6 +49,7 @@ fun SetupScreen(
     onAskNotif: () -> Unit,
 ) {
     val unmatched by vm.unmatched.collectAsStateWithLifecycle()
+    val limits by vm.lowLimits.collectAsStateWithLifecycle()
     val theme by vm.prefs.theme.collectAsState()
     val clipboard = LocalClipboardManager.current
     var range by remember { mutableIntStateOf(90) }
@@ -96,14 +99,14 @@ fun SetupScreen(
             Section("LOW BALANCE") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf(Account.BKASH, Account.EBL, Account.DBBL, Account.PHONE).forEach { a ->
-                        var v by remember(a) { mutableStateOf((vm.lowLimit(a) / 100).toString()) }
+                        var v by remember(a) { mutableStateOf(((limits[a] ?: 0L) / 100).toString()) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Label(a.label, Modifier.width(80.dp), color = N.c.text)
                             NField(v, { s ->
                                 v = s.filter { it.isDigit() }.take(9)
                                 vm.setLowLimit(a, (v.toLongOrNull() ?: 0L) * 100)
-                            }, "0", Modifier.weight(1f), keyboard = androidx.compose.foundation.text.KeyboardOptions(
-                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), mono = true, size = 14.sp)
+                            }, "0", Modifier.weight(1f), keyboard = KeyboardOptions(
+                                keyboardType = KeyboardType.Number), mono = true, size = 14.sp)
                         }
                     }
                 }
@@ -207,7 +210,7 @@ fun SetupScreen(
             }
         }
 
-        item { Label("LEDGER 1.2 · OFFLINE", Modifier.fillMaxWidth().padding(top = 8.dp), size = 10.sp) }
+        item { Label("LEDGER 1.4 · OFFLINE", Modifier.fillMaxWidth().padding(top = 8.dp), size = 10.sp) }
     }
 
     if (confirmErase) {

@@ -5,6 +5,9 @@ import app.dotledger.model.Direction
 import java.math.RoundingMode
 import java.time.LocalDate
 
+/** Special transaction kinds that also update loans / DPS. */
+enum class TxnTag { LOAN_IN, LOAN_REPAY, DPS }
+
 sealed interface ParseResult {
     /** Sender is not one of the tracked accounts. */
     data object NotTracked : ParseResult
@@ -25,8 +28,7 @@ sealed interface ParseResult {
         val balance: Long?,
         val counterparty: String?,
         val trxId: String?,
-        /** LOAN_IN, LOAN_REPAY, DPS or null */
-        val tag: String? = null,
+        val tag: TxnTag? = null,
     ) : ParseResult
 
     /** "You have received Loan of Tk X from Y … first repayment of TK Z is due on D" – a loan, not money movement. */
@@ -178,9 +180,9 @@ object SmsParser {
             val marked = trxId != null || balance != null || MARKER.containsMatchIn(body)
             if (dir != null && marked) {
                 val tag = when {
-                    dir == Direction.OUT && DPS.containsMatchIn(body) -> "DPS"
-                    dir == Direction.OUT && REPAY.containsMatchIn(body) -> "LOAN_REPAY"
-                    dir == Direction.IN && LOAN.containsMatchIn(body) -> "LOAN_IN"
+                    dir == Direction.OUT && DPS.containsMatchIn(body) -> TxnTag.DPS
+                    dir == Direction.OUT && REPAY.containsMatchIn(body) -> TxnTag.LOAN_REPAY
+                    dir == Direction.IN && LOAN.containsMatchIn(body) -> TxnTag.LOAN_IN
                     else -> null
                 }
                 return ParseResult.Transaction(account, dir, main.value, fee, balance, counterparty(body, main), trxId, tag)

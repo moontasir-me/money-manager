@@ -1,5 +1,9 @@
 package app.dotledger.ui
 
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,7 +56,7 @@ fun StatementsCard(month: YearMonth, saved: List<StatementEntity>, onUpload: () 
             Box(
                 Modifier.size(36.dp).clip(CircleShape).background(c.red).tap(onUpload),
                 contentAlignment = Alignment.Center,
-            ) { DotIcon(DotIcons.PLUS, 14.dp, androidx.compose.ui.graphics.Color.White) }
+            ) { DotIcon(DotIcons.PLUS, 14.dp, Color.White) }
         }
         Spacer(Modifier.height(16.dp))
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -99,14 +103,14 @@ fun StatementSheet(vm: MainVm) {
                     var pw by remember { mutableStateOf("") }
                     Label(if (s.wrong) "WRONG PASSWORD" else "PASSWORD", color = if (s.wrong) c.red else c.text)
                     Spacer(Modifier.height(12.dp))
-                    androidx.compose.foundation.text.BasicTextField(
+                    BasicTextField(
                         pw, { pw = it },
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surface2).padding(16.dp),
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        textStyle = androidx.compose.ui.text.TextStyle(color = c.text, fontSize = 16.sp, fontFamily = Mono),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.red),
+                        textStyle = TextStyle(color = c.text, fontSize = 16.sp, fontFamily = Mono),
+                        cursorBrush = SolidColor(c.red),
                     )
                     Spacer(Modifier.height(16.dp))
                     NButton("Open", { vm.openStatement(s.uri, pw) }, Modifier.fillMaxWidth(), enabled = pw.isNotEmpty())
@@ -210,7 +214,7 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
 }
 
 @Composable
-private fun Stat(label: String, value: String, color: androidx.compose.ui.graphics.Color, modifier: Modifier) {
+private fun Stat(label: String, value: String, color: Color, modifier: Modifier) {
     Column(modifier) {
         DotText(value, pitch = 4.dp, color = color)
         Spacer(Modifier.height(8.dp))

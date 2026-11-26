@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,6 +44,7 @@ fun HomeScreen(
     onOpenDue: (DueEntity?) -> Unit,
 ) {
     val dues by vm.dues.collectAsStateWithLifecycle()
+    val limits by vm.lowLimits.collectAsStateWithLifecycle()
     val txns by vm.txns.collectAsStateWithLifecycle()
     val latest by vm.balances.collectAsStateWithLifecycle()
     val month = YearMonth.now()
@@ -78,13 +80,12 @@ fun HomeScreen(
                 hot.forEach { d ->
                     val days = d.nextDue - LocalDate.now().toEpochDay()
                     Row(Modifier.fillMaxWidth().tap { onOpenDue(d) }, verticalAlignment = Alignment.CenterVertically) {
-                        DotIcon(if (d.kind == "LOAN") DotIcons.LOAN else if (d.kind == "DPS") DotIcons.DPS else DotIcons.BELL,
-                            16.dp, androidx.compose.ui.graphics.Color.White)
+                        DotIcon(dueIcon(d.kind), 16.dp, Color.White)
                         Spacer(Modifier.width(12.dp))
-                        Body(d.title.removePrefix("DPS · "), Modifier.weight(1f), color = androidx.compose.ui.graphics.Color.White,
+                        Body(d.title.removePrefix("DPS · "), Modifier.weight(1f), color = Color.White,
                             size = 15.sp, maxLines = 1)
-                        Label(Fmt.money(d.amount) + "   ", color = androidx.compose.ui.graphics.Color.White)
-                        DotText(if (days < 0) "!" else "${days}D", pitch = 2.4.dp, color = androidx.compose.ui.graphics.Color.White)
+                        Label(Fmt.money(d.amount) + "   ", color = Color.White)
+                        DotText(if (days < 0) "!" else "${days}D", pitch = 2.4.dp, color = Color.White)
                     }
                 }
             }
@@ -137,7 +138,7 @@ fun HomeScreen(
                                 acc, bal, Modifier.weight(1f),
                                 index = list.indexOfFirst { it.key == acc } + 1,
                                 share = if (acc != Account.PHONE && total > 0) (bal.amount ?: 0L).toFloat() / total else null,
-                                low = bal.amount != null && acc != Account.CASH && bal.amount < vm.lowLimit(acc).also { vm.limitsVersion },
+                                low = bal.amount != null && bal.amount < (limits[acc] ?: Long.MIN_VALUE),
                                 status = if (acc == Account.PHONE) vm.phoneMsg else null,
                                 onClick = { if (acc == Account.PHONE) onCheckPhone() else onOpenAccount(acc) },
                             )
@@ -208,8 +209,7 @@ private fun DueRow(d: DueEntity, onClick: () -> Unit) {
             Modifier.size(40.dp).clip(CircleShape).background(if (hot) c.redSoft else c.surface2),
             contentAlignment = Alignment.Center,
         ) {
-            DotIcon(if (d.kind == "LOAN") DotIcons.LOAN else if (d.kind == "DPS") DotIcons.DPS else DotIcons.BELL,
-                16.dp, if (hot) c.red else c.text)
+            DotIcon(dueIcon(d.kind), 16.dp, if (hot) c.red else c.text)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
