@@ -57,15 +57,15 @@ fun LogScreen(vm: MainVm, filter: Account?, onFilter: (Account?) -> Unit, onOpen
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                 DotIcon(DotIcons.IN, 12.dp, N.c.red); Spacer(Modifier.width(8.dp))
-                Label(Fmt.money(sum.income), color = N.c.red)
+                Caption(Fmt.money(sum.income), color = N.c.red)
                 Spacer(Modifier.weight(1f))
                 DotIcon(DotIcons.OUT, 12.dp, N.c.text); Spacer(Modifier.width(8.dp))
-                Label(Fmt.money(sum.spent), color = N.c.text)
+                Caption(Fmt.money(sum.spent), color = N.c.text)
             }
         }
         if (groups.isEmpty()) item { Empty("NOTHING HERE") }
         groups.forEach { (day, rows) ->
-            item(key = "h$day") { Label(Fmt.dayHeader(day), Modifier.padding(start = 4.dp, top = 8.dp)) }
+            item(key = "h$day") { Caption(Fmt.dayHeader(day), Modifier.padding(start = 4.dp, top = 8.dp)) }
             item(key = "g$day") {
                 NCard(Modifier.fillMaxWidth(), padding = 0.dp) {
                     rows.forEachIndexed { i, t ->

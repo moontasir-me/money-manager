@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -186,39 +187,33 @@ private fun AppRoot(
 
     // --- layout ---
     Box(Modifier.fillMaxSize().background(N.c.bg)) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).statusBarsPadding()) {
-                when (tab) {
-                    0 -> HomeScreen(
-                        vm,
-                        onAskSms = askSms,
-                        onCheckPhone = checkPhone,
-                        onOpenAccount = { logFilter = it; tab = 1 },
-                        onOpenTxn = { openTxn = it },
-                        onViewAll = { logFilter = null; tab = 1 },
-                        onOpenDue = { dueEditor = DueEditor(it) },
-                    )
-                    1 -> LogScreen(vm, logFilter, { logFilter = it }, { openTxn = it })
-                    MainActivity.TAB_STATS -> StatsScreen(vm)
-                    else -> SetupScreen(vm, askSms, askPhone, checkPhone, onAppInfo, askNotif)
-                }
+        Box(Modifier.fillMaxSize().statusBarsPadding()) {
+            when (tab) {
+                0 -> HomeScreen(
+                    vm,
+                    onAskSms = askSms,
+                    onCheckPhone = checkPhone,
+                    onOpenAccount = { logFilter = it; tab = 1 },
+                    onOpenTxn = { openTxn = it },
+                    onViewAll = { logFilter = null; tab = 1 },
+                    onOpenDue = { dueEditor = DueEditor(it) },
+                )
+                1 -> LogScreen(vm, logFilter, { logFilter = it }, { openTxn = it })
+                MainActivity.TAB_STATS -> StatsScreen(vm)
+                else -> SetupScreen(vm, askSms, askPhone, checkPhone, onAppInfo, askNotif)
             }
-            BottomNav(tab) { tab = it }
         }
-        if (tab <= 1) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 20.dp, bottom = 84.dp)
-                    .shadow(10.dp, CircleShape, spotColor = N.c.red)
-                    .size(60.dp)
-                    .clip(CircleShape)
-                    .background(N.c.red)
-                    .tap { adding = true },
-                contentAlignment = Alignment.Center,
-            ) { DotIcon(DotIcons.PLUS, 22.dp, Color.White) }
-        }
+        // Fade behind the floating dock so scrolling content doesn't show through it.
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(120.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, N.c.bg))),
+        )
+        Dock(
+            tab = tab,
+            onTab = { tab = it },
+            onAdd = if (tab <= 1) ({ adding = true }) else null,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 
     // --- sheets ---
@@ -228,24 +223,33 @@ private fun AppRoot(
     if (vm.stmt != null) StatementSheet(vm)
 }
 
+/** Floating Nothing-style dock: icons in a rounded bar, the active one in a filled circle, plus a separate add button. */
 @Composable
-private fun BottomNav(tab: Int, onTab: (Int) -> Unit) {
+private fun Dock(tab: Int, onTab: (Int) -> Unit, onAdd: (() -> Unit)?, modifier: Modifier = Modifier) {
     val c = N.c
-    Column(Modifier.fillMaxWidth().background(c.bg)) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(64.dp)) {
+    Row(
+        modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.weight(1f).height(64.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(c.surface).padding(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             TABS.forEachIndexed { i, icon ->
                 val active = i == tab
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().tap { onTab(i) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    DotIcon(icon, 22.dp, if (active) c.red else c.dim)
-                    Spacer(Modifier.height(7.dp))
-                    Box(Modifier.size(4.dp).clip(CircleShape).background(if (active) c.red else Color.Transparent))
-                }
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(if (active) c.text else Color.Transparent).tap { onTab(i) },
+                    contentAlignment = Alignment.Center,
+                ) { DotIcon(icon, 20.dp, if (active) c.bg else c.dim) }
             }
+        }
+        if (onAdd != null) {
+            Box(
+                Modifier.size(64.dp).shadow(12.dp, CircleShape, spotColor = c.red).clip(CircleShape).background(c.red).tap(onAdd),
+                contentAlignment = Alignment.Center,
+            ) { DotIcon(DotIcons.PLUS, 22.dp, Color.White) }
         }
     }
 }

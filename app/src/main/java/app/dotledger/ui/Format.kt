@@ -30,17 +30,17 @@ object Fmt {
 
     fun date(ts: Long): LocalDate = Instant.ofEpochMilli(ts).atZone(zone).toLocalDate()
     fun time(ts: Long): String = hm.format(Instant.ofEpochMilli(ts).atZone(zone))
-    fun shortDate(ts: Long): String = short.format(Instant.ofEpochMilli(ts).atZone(zone)).uppercase()
-    fun full(ts: Long): String = dayYear.format(Instant.ofEpochMilli(ts).atZone(zone)).uppercase()
-    fun monthLabel(m: YearMonth): String = month.format(m).uppercase()
-    fun today(): String = day.format(LocalDate.now()).uppercase()
+    fun shortDate(ts: Long): String = short.format(Instant.ofEpochMilli(ts).atZone(zone))
+    fun full(ts: Long): String = dayYear.format(Instant.ofEpochMilli(ts).atZone(zone))
+    fun monthLabel(m: YearMonth): String = month.format(m)
+    fun today(): String = day.format(LocalDate.now())
 
     fun dayHeader(d: LocalDate): String {
         val now = LocalDate.now()
         return when (d) {
-            now -> "TODAY"
-            now.minusDays(1) -> "YESTERDAY"
-            else -> day.format(d).uppercase()
+            now -> "Today"
+            now.minusDays(1) -> "Yesterday"
+            else -> day.format(d)
         }
     }
 
@@ -56,7 +56,7 @@ object Fmt {
         }
     }
 
-    fun epochDay(d: Long): String = short.format(LocalDate.ofEpochDay(d)).uppercase()
+    fun epochDay(d: Long): String = short.format(LocalDate.ofEpochDay(d))
 
     /** "IN 3 DAYS", "TOMORROW", "TODAY", "2 DAYS LATE" */
     fun dueIn(d: Long): String {

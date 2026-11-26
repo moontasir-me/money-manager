@@ -67,7 +67,7 @@ private fun DragHandle() {
 private fun InfoRow(label: String, value: String?) {
     if (value.isNullOrBlank()) return
     Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label(label, Modifier.width(132.dp))
+        Caption(label.lowercase().replaceFirstChar { it.uppercase() }.replace("Trx id", "TrxID"), Modifier.width(132.dp))
         Body(value, Modifier.weight(1f), size = 14.sp)
     }
 }
@@ -120,7 +120,7 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().imePadding(),
         ) {
-            Label(if (t.isOut()) "MONEY OUT · ${t.acc().label}" else "MONEY IN · ${t.acc().label}")
+            Caption(if (t.isOut()) "Money out · ${t.acc().label}" else "Money in · ${t.acc().label}")
             Spacer(Modifier.height(14.dp))
             AmountDots(
                 if (t.isOut()) -t.amount else t.amount, pitch = 6.dp,
@@ -139,7 +139,7 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
             InfoRow("SOURCE", if (t.source == "SMS") "SMS · ${t.sender}" else "MANUAL")
 
             Spacer(Modifier.height(18.dp))
-            Label("CATEGORY")
+            Caption("Category")
             Spacer(Modifier.height(10.dp))
             CategoryPicker(dir, cat, custom, { cat = it }) { vm.prefs.addCustomCat(dir, it); custom = vm.prefs.customCats(dir) }
 
@@ -157,13 +157,13 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
             }
 
             Spacer(Modifier.height(18.dp))
-            Label("NOTE")
+            Caption("Note")
             Spacer(Modifier.height(10.dp))
             NField(note, { note = it.take(200) }, "Add a note", singleLine = false)
 
             if (!t.body.isNullOrBlank()) {
                 Spacer(Modifier.height(14.dp))
-                Label(if (showSms) "HIDE SMS" else "VIEW ORIGINAL SMS", Modifier.tap { showSms = !showSms }, color = N.c.text)
+                Caption(if (showSms) "Hide SMS" else "View original SMS", Modifier.tap { showSms = !showSms }, color = N.c.text)
                 if (showSms) {
                     Spacer(Modifier.height(8.dp))
                     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(N.c.surface2).padding(14.dp)) {
@@ -188,12 +188,12 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             containerColor = N.c.surface,
-            title = { Label("DELETE ENTRY?", color = N.c.text, size = 13.sp) },
+            title = { Caption("Delete entry?", color = N.c.text, size = 13.sp) },
             text = { Body("It will be hidden and won't come back on re-import.", color = N.c.dim, size = 14.sp) },
             confirmButton = {
-                TextButton({ confirmDelete = false; vm.delete(t); close() }) { Label("DELETE", color = N.c.red) }
+                TextButton({ confirmDelete = false; vm.delete(t); close() }) { Caption("Delete", color = N.c.red) }
             },
-            dismissButton = { TextButton({ confirmDelete = false }) { Label("CANCEL", color = N.c.text) } },
+            dismissButton = { TextButton({ confirmDelete = false }) { Caption("Cancel", color = N.c.text) } },
         )
     }
 }
@@ -214,7 +214,7 @@ fun AddSheet(vm: MainVm, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = N.c.surface,
         dragHandle = { DragHandle() }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().imePadding()) {
-            Label("NEW ENTRY")
+            Caption("New entry")
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Money out", dir == Direction.OUT, { dir = Direction.OUT; cat = "Food" })
@@ -224,7 +224,7 @@ fun AddSheet(vm: MainVm, onDismiss: () -> Unit) {
             NField(amount, { s -> amount = s.filter { it.isDigit() || it == '.' || it == ',' }.take(12) }, "0.00",
                 keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal), mono = true, size = 28.sp)
             Spacer(Modifier.height(18.dp))
-            Label("ACCOUNT")
+            Caption("Account")
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(Account.CASH, Account.BKASH, Account.EBL, Account.DBBL).forEach { a ->
@@ -233,10 +233,10 @@ fun AddSheet(vm: MainVm, onDismiss: () -> Unit) {
             }
             if (account != Account.CASH) {
                 Spacer(Modifier.height(8.dp))
-                Label("BALANCE FOR ${account.label} COMES FROM SMS", size = 10.sp)
+                Caption("${account.label} balance comes from SMS", size = 12.sp)
             }
             Spacer(Modifier.height(18.dp))
-            Label("CATEGORY")
+            Caption("Category")
             Spacer(Modifier.height(10.dp))
             CategoryPicker(dir, cat, custom, { cat = it }) { vm.prefs.addCustomCat(dir, it); custom = vm.prefs.customCats(dir) }
             Spacer(Modifier.height(18.dp))
@@ -269,7 +269,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = N.c.surface,
         dragHandle = { DragHandle() }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().imePadding()) {
-            Label(if (due == null) "NEW MONTHLY REMINDER" else "${due.kind} · ${Fmt.dueIn(due.nextDue)}")
+            Caption(if (due == null) "New monthly reminder" else "${if (due.kind == DueKind.DPS) "DPS" else due.kind.lowercase().replaceFirstChar { it.uppercase() }} · ${Fmt.dueIn(due.nextDue).lowercase()}")
             Spacer(Modifier.height(14.dp))
             if (due != null) {
                 AmountDots(due.amount, pitch = 6.dp, fracColor = N.c.red, prefixColor = N.c.red)
@@ -282,23 +282,23 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
                 }
                 if (due.kind == DueKind.DPS) DpsPlanView(due)
             }
-            Label("NAME")
+            Caption("Name")
             Spacer(Modifier.height(8.dp))
             NField(title, { title = it.take(40) }, "e.g. Rent, Card bill, DPS")
             Spacer(Modifier.height(14.dp))
-            Label(if (due?.kind == DueKind.LOAN) "INSTALLMENT" else "AMOUNT")
+            Caption(if (due?.kind == DueKind.LOAN) "INSTALLMENT" else "AMOUNT")
             Spacer(Modifier.height(8.dp))
             NField(amount, { s -> amount = s.filter { it.isDigit() || it == '.' }.take(12) }, "0.00",
                 keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal), mono = true)
             Spacer(Modifier.height(14.dp))
-            Label("NEXT DUE")
+            Caption("Next due")
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Body(Fmt.epochDay(next) + " " + LocalDate.ofEpochDay(next).year, Modifier.weight(1f), size = 16.sp)
                 Pill("Change", false, { pickDate = true })
             }
             Spacer(Modifier.height(8.dp))
-            Label("REMINDERS 3 DAYS BEFORE, 1 DAY BEFORE AND ON THE DAY", size = 10.sp)
+            Caption("Reminders 3 days before, 1 day before and on the day", size = 12.sp)
 
             Spacer(Modifier.height(24.dp))
             if (due != null) {
@@ -311,7 +311,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
                 }
                 if (due.kind == DueKind.LOAN) {
                     Spacer(Modifier.height(8.dp))
-                    Label("UPDATES FROM REPAYMENT SMS OR STATEMENT", size = 9.sp)
+                    Caption("Updates from repayment SMS or statement", size = 12.sp)
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -337,9 +337,9 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
                 TextButton({
                     picker.selectedDateMillis?.let { next = it / 86_400_000L }
                     pickDate = false
-                }) { Label("OK", color = N.c.text) }
+                }) { Caption("Ok", color = N.c.text) }
             },
-            dismissButton = { TextButton({ pickDate = false }) { Label("CANCEL", color = N.c.text) } },
+            dismissButton = { TextButton({ pickDate = false }) { Caption("Cancel", color = N.c.text) } },
             colors = DatePickerDefaults.colors(containerColor = N.c.surface),
         ) {
             DatePicker(
@@ -364,7 +364,7 @@ private fun DpsPlanView(due: DueEntity) {
     InfoRow("SAVED", Fmt.money(due.paid))
     InfoRow("SINCE", Fmt.epochDay(due.firstDue))
     Spacer(Modifier.height(12.dp))
-    Label("NEXT", size = 10.sp)
+    Caption("Next", size = 12.sp)
     Spacer(Modifier.height(8.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (0 until 4).forEach { i ->
@@ -375,7 +375,7 @@ private fun DpsPlanView(due: DueEntity) {
             ) {
                 DotText(date.dayOfMonth.toString().padStart(2, '0'), pitch = 2.4.dp, color = if (i == 0) c.red else c.text)
                 Spacer(Modifier.height(6.dp))
-                Label(date.month.name.take(3), size = 9.sp, color = if (i == 0) c.red else c.dim)
+                Caption(date.month.name.take(3), size = 12.sp, color = if (i == 0) c.red else c.dim)
             }
         }
     }

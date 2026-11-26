@@ -51,7 +51,7 @@ fun StatementsCard(month: YearMonth, saved: List<StatementEntity>, onUpload: () 
         Row(verticalAlignment = Alignment.CenterVertically) {
             DotIcon(DotIcons.LOG, 14.dp, c.red)
             Spacer(Modifier.width(10.dp))
-            Label("STATEMENT · ${Fmt.monthLabel(month)}", color = c.text)
+            Caption("STATEMENT · ${Fmt.monthLabel(month)}", color = c.text)
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier.size(36.dp).clip(CircleShape).background(c.red).tap(onUpload),
@@ -63,12 +63,12 @@ fun StatementsCard(month: YearMonth, saved: List<StatementEntity>, onUpload: () 
             listOf(Account.BKASH, Account.EBL, Account.DBBL).forEach { a ->
                 val s = saved.firstOrNull { it.account == a.name && it.month == month.toString() }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label(a.label, Modifier.width(80.dp), color = c.text)
+                    Caption(a.label, Modifier.width(80.dp), color = c.text)
                     Spacer(Modifier.weight(1f))
                     when {
-                        s == null -> Label("—")
+                        s == null -> Caption("—")
                         s.missing == 0 && s.extra == 0 -> { DotText("OK", pitch = 2.dp, color = c.text) }
-                        else -> Label("${s.missing} MISSING · ${s.extra} EXTRA", color = c.red, size = 10.sp)
+                        else -> Caption("${s.missing} MISSING · ${s.extra} EXTRA", color = c.red, size = 12.sp)
                     }
                 }
             }
@@ -88,20 +88,20 @@ fun StatementSheet(vm: MainVm) {
         ) {
             when (s) {
                 MainVm.Stmt.Reading -> {
-                    Label("READING…", color = c.text)
+                    Caption("Reading…", color = c.text)
                     Spacer(Modifier.height(16.dp))
                     DotBar(0.5f)
                 }
                 is MainVm.Stmt.Error -> {
-                    Label("COULDN'T READ", color = c.red)
+                    Caption("Couldn't read", color = c.red)
                     Spacer(Modifier.height(10.dp))
                     Body(s.message, color = c.dim, size = 14.sp)
                     Spacer(Modifier.height(10.dp))
-                    Label("PDF OR CSV FROM YOUR BANK / BKASH APP", size = 10.sp)
+                    Caption("PDF or CSV from your bank / bKash app", size = 12.sp)
                 }
                 is MainVm.Stmt.NeedPassword -> {
                     var pw by remember { mutableStateOf("") }
-                    Label(if (s.wrong) "WRONG PASSWORD" else "PASSWORD", color = if (s.wrong) c.red else c.text)
+                    Caption(if (s.wrong) "WRONG PASSWORD" else "PASSWORD", color = if (s.wrong) c.red else c.text)
                     Spacer(Modifier.height(12.dp))
                     BasicTextField(
                         pw, { pw = it },
@@ -116,7 +116,7 @@ fun StatementSheet(vm: MainVm) {
                     NButton("Open", { vm.openStatement(s.uri, pw) }, Modifier.fillMaxWidth(), enabled = pw.isNotEmpty())
                 }
                 is MainVm.Stmt.PickAccount -> {
-                    Label("WHICH ACCOUNT?", color = c.text)
+                    Caption("Which account?", color = c.text)
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(Account.BKASH, Account.EBL, Account.DBBL).forEach { a ->
@@ -139,7 +139,7 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         DotIcon(DotIcons.LOG, 14.dp, c.red)
         Spacer(Modifier.width(10.dp))
-        Label("${s.account.label} · ${st.month?.let { Fmt.monthLabel(it) } ?: ""}", color = c.text)
+        Caption("${s.account.label} · ${st.month?.let { Fmt.monthLabel(it) } ?: ""}", color = c.text)
     }
     Spacer(Modifier.height(18.dp))
     Row {
@@ -151,26 +151,26 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
     if (st.closing != null) {
         val diff = s.appBalance?.let { st.closing - it }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Label("CLOSING")
+            Caption("Closing")
             Spacer(Modifier.weight(1f))
             Body(Fmt.money(st.closing), size = 15.sp)
         }
         if (diff != null && diff != 0L) {
             Spacer(Modifier.height(6.dp))
             Row {
-                Label("APP HAD")
+                Caption("App had")
                 Spacer(Modifier.weight(1f))
-                Label(Fmt.money(s.appBalance), color = c.red)
+                Caption(Fmt.money(s.appBalance), color = c.red)
             }
         }
         Spacer(Modifier.height(6.dp))
-        Label("BALANCE UPDATED FROM STATEMENT", size = 9.sp)
+        Caption("Balance updated from statement", size = 12.sp)
     }
 
     if (r.missing.isNotEmpty()) {
         Spacer(Modifier.height(22.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Label("NOT IN APP", color = c.red)
+            Caption("Not in app", color = c.red)
             Spacer(Modifier.weight(1f))
             Pill("Add all", true, { vm.addMissing(s.account, r.missing) })
         }
@@ -179,7 +179,7 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Body(row.desc.ifBlank { "—" }, size = 14.sp, maxLines = 1)
-                    Label(Fmt.epochDay(row.date.toEpochDay()), size = 9.sp)
+                    Caption(Fmt.epochDay(row.date.toEpochDay()), size = 12.sp)
                 }
                 Body((if (row.amount < 0) "−" else "+") + Fmt.money(abs(row.amount)), size = 14.sp,
                     color = if (row.amount < 0) c.text else c.red)
@@ -193,17 +193,17 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
     }
     if (r.extra.isNotEmpty()) {
         Spacer(Modifier.height(22.dp))
-        Label("IN APP, NOT IN STATEMENT", color = c.red)
+        Caption("In app, not in statement", color = c.red)
         Spacer(Modifier.height(8.dp))
         r.extra.take(40).forEach { t ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Label(Fmt.epochDay(t.date.toEpochDay()))
+                Caption(Fmt.epochDay(t.date.toEpochDay()))
                 Spacer(Modifier.weight(1f))
                 Body((if (t.amount < 0) "−" else "+") + Fmt.money(abs(t.amount)), size = 14.sp)
             }
         }
         Spacer(Modifier.height(6.dp))
-        Label("CHECK THESE IN LOG — DELETE IF WRONG", size = 9.sp)
+        Caption("Check these in log — delete if wrong", size = 12.sp)
     }
     if (r.missing.isEmpty() && r.extra.isEmpty()) {
         Spacer(Modifier.height(20.dp))
@@ -218,6 +218,6 @@ private fun Stat(label: String, value: String, color: Color, modifier: Modifier)
     Column(modifier) {
         DotText(value, pitch = 4.dp, color = color)
         Spacer(Modifier.height(8.dp))
-        Label(label, size = 9.sp)
+        Caption(label, size = 12.sp)
     }
 }
