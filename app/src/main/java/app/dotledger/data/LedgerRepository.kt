@@ -11,6 +11,7 @@ import app.dotledger.sms.Categorizer
 import app.dotledger.sms.DpsSms
 import app.dotledger.sms.ParseResult
 import app.dotledger.sms.SmsParser
+import app.dotledger.sms.SmsTime
 import app.dotledger.sms.TxnTag
 import app.dotledger.widget.DuesWidget
 import kotlinx.coroutines.Dispatchers
@@ -41,15 +42,17 @@ class LedgerRepository(
 
     /**
      * Parses and stores one SMS. Duplicates are ignored, OTPs are dropped without a trace.
-     * [live] means it just arrived, so confirmation notifications are shown.
+     * [receivedAt] is when the phone got it; [live] means it just arrived, so confirmation notifications are shown.
      */
-    suspend fun ingest(sender: String, body: String, timestamp: Long, live: Boolean = false): Outcome {
-        val outcome = lock.withLock { ingestLocked(sender, body, timestamp, live) }
+    suspend fun ingest(sender: String, body: String, receivedAt: Long, live: Boolean = false): Outcome {
+        val outcome = lock.withLock { ingestLocked(sender, body, receivedAt, live) }
         if (outcome == Outcome.ADDED || outcome == Outcome.DUE) DuesWidget.refresh(context)
         return outcome
     }
 
-    private suspend fun ingestLocked(sender: String, body: String, timestamp: Long, live: Boolean): Outcome {
+    private suspend fun ingestLocked(sender: String, body: String, receivedAt: Long, live: Boolean): Outcome {
+        // When it happened (written in the SMS) orders entries and balances; when it arrived is kept too.
+        val timestamp = SmsTime.eventTime(body, receivedAt)
         // A DPS provider's own SMS (IDLC installment / maturity), recognised by content whatever the sender.
         val dps = if (SmsParser.isOtp(body)) null else DpsSms.parse(body)
         if (dps != null) {
@@ -90,7 +93,7 @@ class LedgerRepository(
                 val id = dao.insertBalance(
                     BalanceEntity(
                         account = r.account.name, amount = r.balance, timestamp = timestamp,
-                        dedupeKey = "b:$key:${timestamp / BALANCE_BUCKET_MS}",
+                        dedupeKey = "b:$key:${receivedAt / BALANCE_BUCKET_MS}",
                     ),
                 )
                 if (id == -1L) Outcome.DUPLICATE else Outcome.BALANCE
@@ -104,8 +107,8 @@ class LedgerRepository(
                     TxnEntity(
                         account = r.account.name, direction = r.direction.name, amount = r.amount, fee = r.fee,
                         balanceAfter = r.balance, counterparty = r.counterparty, trxId = r.trxId,
-                        category = category, timestamp = timestamp, source = TxnSource.SMS, sender = sender,
-                        body = body, dedupeKey = key,
+                        category = category, timestamp = timestamp, receivedAt = receivedAt, source = TxnSource.SMS,
+                        sender = sender, body = body, dedupeKey = key,
                     ),
                 )
                 if (id == -1L) {
@@ -146,9 +149,15 @@ class LedgerRepository(
                             dao.deleteBalance("t:" + t.dedupeKey)
                             dues.addLoan(r, t.dedupeKey, t.timestamp, live = false)
                         }
-                        is ParseResult.Transaction -> if (!t.categoryLocked) {
-                            val category = Categorizer.categorize(r.account, r.direction, body, r.counterparty, rules, r.tag)
-                            if (category != t.category) changed += t.copy(category = category)
+                        is ParseResult.Transaction -> {
+                            val received = t.receivedAt.takeIf { it > 0 } ?: t.timestamp
+                            val time = SmsTime.eventTime(body, received)
+                            val category = if (t.categoryLocked) t.category
+                            else Categorizer.categorize(r.account, r.direction, body, r.counterparty, rules, r.tag)
+                            if (category != t.category || time != t.timestamp || received != t.receivedAt) {
+                                changed += t.copy(category = category, timestamp = time, receivedAt = received)
+                                if (time != t.timestamp) dao.retimeBalance("t:" + t.dedupeKey, time)
+                            }
                         }
                         else -> Unit
                     }
@@ -206,6 +215,19 @@ class LedgerRepository(
             }
             ImportStats(scanned, added, balances, otp, unmatched)
         }
+
+    /**
+     * Catches SMS the live receiver missed (battery savers can block it): re-reads the inbox from
+     * a little before the last sync. Cheap, because known messages are skipped as duplicates.
+     */
+    suspend fun syncRecent(resolver: ContentResolver): ImportStats {
+        val now = System.currentTimeMillis()
+        val last = prefs.lastSyncAt
+        val since = if (last > 0) last - SYNC_OVERLAP_MS else now - FIRST_SYNC_MS
+        val stats = importInbox(resolver, since) {}
+        prefs.lastSyncAt = now
+        return stats
+    }
 
     /** Re-runs the parser over stored unrecognised SMS (after sender or parser changes). */
     suspend fun reprocessUnmatched(): Int {
@@ -286,5 +308,7 @@ class LedgerRepository(
     private companion object {
         val WHITESPACE = Regex("\\s+")
         const val BALANCE_BUCKET_MS = 10 * 60 * 1000L
+        const val SYNC_OVERLAP_MS = 2 * 24 * 60 * 60 * 1000L
+        const val FIRST_SYNC_MS = 3 * 24 * 60 * 60 * 1000L
     }
 }

@@ -227,6 +227,10 @@ private fun ImportPage(vm: MainVm) {
         Spacer(Modifier.height(14.dp))
         Label(it, color = N.c.text, size = 10.sp)
     }
+    if (vm.lastSync > 0) {
+        Spacer(Modifier.height(10.dp))
+        Label("AUTO-SYNCED ${Fmt.ago(vm.lastSync)}", size = 10.sp)
+    }
 }
 
 @Composable
@@ -326,5 +330,5 @@ private fun DataPage(onExport: () -> Unit, onErase: () -> Unit) {
     Spacer(Modifier.height(10.dp))
     NButton("Erase all", onErase, Modifier.fillMaxWidth(), filled = false, danger = true)
     Spacer(Modifier.height(26.dp))
-    Label("LEDGER 1.5", size = 10.sp)
+    Label("LEDGER 1.6", size = 10.sp)
 }

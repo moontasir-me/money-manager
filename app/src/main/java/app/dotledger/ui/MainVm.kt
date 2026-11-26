@@ -94,6 +94,8 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         phoneGranted = has(Manifest.permission.CALL_PHONE) && has(Manifest.permission.READ_PHONE_STATE)
         notifGranted = Notifier.allowed(getApplication())
         viewModelScope.launch {
+            if (smsGranted && !importing) runCatching { ledger.syncRecent(getApplication<Application>().contentResolver) }
+            lastSync = prefs.lastSyncAt
             runCatching { duesRepo.sendDueReminders() }
             runCatching { statementRepo.sendMonthlyReminder() }
         }
@@ -107,6 +109,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
     // ---------- SMS import ----------
 
     var importing by mutableStateOf(false); private set
+    var lastSync by mutableStateOf(0L); private set
     var importMsg by mutableStateOf<String?>(null); private set
 
     fun import(days: Int) {
@@ -253,7 +256,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         const val DAY_MS = 24 * 60 * 60 * 1000L
 
         /** Bump when stored data needs a rebuild after an update. */
-        const val DATA_VERSION = 5
+        const val DATA_VERSION = 6
         const val UPGRADE_IMPORT_DAYS = 365L
     }
 }

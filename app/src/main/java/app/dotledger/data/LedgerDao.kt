@@ -36,6 +36,9 @@ interface LedgerDao {
     )
     fun observeLatestBalances(): Flow<List<BalanceEntity>>
 
+    @Query("UPDATE balances SET timestamp = :timestamp WHERE dedupeKey = :key")
+    suspend fun retimeBalance(key: String, timestamp: Long)
+
     @Query("DELETE FROM balances WHERE dedupeKey = :key")
     suspend fun deleteBalance(key: String)
 

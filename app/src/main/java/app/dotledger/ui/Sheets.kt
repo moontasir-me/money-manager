@@ -128,6 +128,10 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
             )
             Spacer(Modifier.height(18.dp))
             InfoRow("WHEN", Fmt.full(t.timestamp))
+            // Shown when the SMS arrived noticeably later than the transaction happened.
+            if (t.receivedAt > 0 && kotlin.math.abs(t.receivedAt - t.timestamp) > 60_000) {
+                InfoRow("RECEIVED", Fmt.full(t.receivedAt))
+            }
             InfoRow(if (t.isOut()) "TO" else "FROM", t.counterparty)
             InfoRow("FEE", if (t.fee > 0) Fmt.money(t.fee) else null)
             InfoRow("BALANCE AFTER", t.balanceAfter?.let { Fmt.money(it) })

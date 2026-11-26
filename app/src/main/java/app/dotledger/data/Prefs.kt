@@ -53,6 +53,11 @@ class Prefs(context: Context) {
     fun lowLimit(a: Account): Long = sp.getLong("low_${a.name}", DEFAULT_LOW[a] ?: 0L)
     fun setLowLimit(a: Account, paisa: Long) = sp.edit().putLong("low_${a.name}", paisa).apply()
 
+    /** When the inbox was last checked for SMS the live receiver may have missed (0 = never). */
+    var lastSyncAt: Long
+        get() = sp.getLong("last_sync", 0L)
+        set(v) = sp.edit().putLong("last_sync", v).apply()
+
     /** "2026-11" when the statement reminder for that month was sent. */
     var lastStatementReminder: String
         get() = sp.getString("stmt_reminder", "") ?: ""

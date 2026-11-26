@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [TxnEntity::class, BalanceEntity::class, UnmatchedEntity::class, RuleEntity::class, DueEntity::class, StatementEntity::class, DpsEventEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -17,7 +17,19 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "ledger.db").addMigrations(M1_2, M2_3, M3_4).build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "ledger.db").addMigrations(M1_2, M2_3, M3_4, M4_5).build()
+
+        /**
+         * 1.5 → 1.6: keep the SMS receive time next to the transaction time, and move statement
+         * closing balances from the end to the start of their last day so same-day SMS win.
+         */
+        private val M4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `txns` ADD COLUMN `receivedAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `txns` SET `receivedAt` = `timestamp` WHERE `source` = 'SMS'")
+                db.execSQL("UPDATE `balances` SET `timestamp` = `timestamp` - 86399999 WHERE `dedupeKey` LIKE 'stmt:%'")
+            }
+        }
 
         /** 1.4 → 1.5: user overrides survive a rebuild; weekly dues; DPS provider SMS. */
         private val M3_4 = object : Migration(3, 4) {
