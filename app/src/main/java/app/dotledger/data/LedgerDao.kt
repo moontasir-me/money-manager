@@ -21,6 +21,9 @@ interface LedgerDao {
     @Update
     suspend fun updateTxn(t: TxnEntity)
 
+    @Query("SELECT * FROM txns WHERE deleted = 0 AND account = :account AND trxId = :trxId LIMIT 1")
+    suspend fun txnByTrxId(account: String, trxId: String): TxnEntity?
+
     @Query("UPDATE txns SET deleted = 1 WHERE id = :id")
     suspend fun softDelete(id: Long)
 

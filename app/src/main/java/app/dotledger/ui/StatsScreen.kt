@@ -103,8 +103,8 @@ fun StatsScreen(vm: MainVm) {
                 Spacer(Modifier.height(14.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (data.dps > 0) Line("DPS", data.dps)
-                    if (data.repaid > 0) Line("REPAID", data.repaid)
-                    if (data.borrowed > 0) Line("BORROWED", data.borrowed)
+                    if (data.repaid > 0) Line("Repaid", data.repaid)
+                    if (data.borrowed > 0) Line("Borrowed", data.borrowed)
                 }
             }
         }
@@ -116,8 +116,8 @@ fun StatsScreen(vm: MainVm) {
         if (data.fees > 0 || data.phoneUsed > 0) item {
             NCard(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (data.fees > 0) Line("FEES", data.fees)
-                    if (data.phoneUsed > 0) Line("PHONE", data.phoneUsed)
+                    if (data.fees > 0) Line("Fees", data.fees)
+                    if (data.phoneUsed > 0) Line("Phone", data.phoneUsed)
                 }
             }
         }
