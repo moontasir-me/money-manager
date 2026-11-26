@@ -20,9 +20,12 @@ Ledger is an offline money manager for Android. It reads bKash, EBL, DBBL/Rocket
 - **OTP-safe:** OTP and verification messages are dropped before anything is stored.
 - **Balances:** per-account balance from the latest SMS, phone balance over USSD, and a low-balance alert per account.
 - **Loans and DPS:**
-  - loan notices, repayments and DPS payments are tracked automatically
+  - loan notices and repayments are tracked automatically; a loan closes once repaid
+  - DPS plans are built from bKash payments and the provider's own SMS (e.g. IDLC): weekly or monthly, amount saved, next dates, and maturity
   - reminders 3 days before, 1 day before, on the due day and when overdue
   - a red alert on Home for anything due within 3 days
+- **Own-account transfers:** money moved between bKash, EBL and DBBL is marked Self Transfer and isn't counted as spending or income.
+- **Self-repair:** after an update, an import or a statement upload, stored entries are re-read with the current rules. Categories you set yourself are kept.
 - **Home-screen widget:** next loan and DPS dates in dot-matrix; follows light/dark mode.
 - **Categories:** automatic categorisation, plus "always use this category for …" rules you set.
 - **Statistics:**

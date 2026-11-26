@@ -276,6 +276,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
                     InfoRow("LEFT", Fmt.money((due.principal - due.paid).coerceAtLeast(0)))
                     Spacer(Modifier.height(10.dp))
                 }
+                if (due.kind == DueKind.DPS) DpsPlanView(due)
             }
             Label("NAME")
             Spacer(Modifier.height(8.dp))
@@ -299,7 +300,14 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
             if (due != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NButton("Stop", { vm.stopDue(due); close() }, Modifier.weight(1f), filled = false, danger = true)
-                    NButton("Paid", { vm.markDuePaid(due); close() }, Modifier.weight(1f), filled = false)
+                    // Loans follow repayment SMS / statements; a manual tick would be undone by the next rebuild.
+                    if (due.kind != DueKind.LOAN) {
+                        NButton("Paid", { vm.markDuePaid(due); close() }, Modifier.weight(1f), filled = false)
+                    }
+                }
+                if (due.kind == DueKind.LOAN) {
+                    Spacer(Modifier.height(8.dp))
+                    Label("UPDATES FROM REPAYMENT SMS OR STATEMENT", size = 9.sp)
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -341,4 +349,31 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
             )
         }
     }
+}
+
+/** DPS plan: frequency, amount saved, start, and the next four installment dates. */
+@Composable
+private fun DpsPlanView(due: DueEntity) {
+    val c = N.c
+    val weekly = due.everyDays > 0
+    InfoRow("PLAN", if (due.everyDays == 7) "Weekly" else if (weekly) "Every ${due.everyDays} days" else "Monthly")
+    InfoRow("SAVED", Fmt.money(due.paid))
+    InfoRow("SINCE", Fmt.epochDay(due.firstDue))
+    Spacer(Modifier.height(12.dp))
+    Label("NEXT", size = 10.sp)
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        (0 until 4).forEach { i ->
+            val date = LocalDate.ofEpochDay(due.nextDue).let { if (weekly) it.plusDays(due.everyDays.toLong() * i) else it.plusMonths(i.toLong()) }
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(if (i == 0) c.redSoft else c.surface2).padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                DotText(date.dayOfMonth.toString().padStart(2, '0'), pitch = 2.4.dp, color = if (i == 0) c.red else c.text)
+                Spacer(Modifier.height(6.dp))
+                Label(date.month.name.take(3), size = 9.sp, color = if (i == 0) c.red else c.dim)
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
 }

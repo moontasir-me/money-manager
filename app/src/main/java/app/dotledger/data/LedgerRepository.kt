@@ -5,8 +5,10 @@ import android.content.Context
 import android.net.Uri
 import android.provider.Telephony
 import app.dotledger.model.Account
+import app.dotledger.model.Categories
 import app.dotledger.model.Direction
 import app.dotledger.sms.Categorizer
+import app.dotledger.sms.DpsSms
 import app.dotledger.sms.ParseResult
 import app.dotledger.sms.SmsParser
 import app.dotledger.sms.TxnTag
@@ -47,8 +49,16 @@ class LedgerRepository(
         return outcome
     }
 
-    private suspend fun ingestLocked(sender: String, body: String, timestamp: Long, live: Boolean): Outcome =
-        when (val r = SmsParser.parse(sender, body, prefs.senderMap())) {
+    private suspend fun ingestLocked(sender: String, body: String, timestamp: Long, live: Boolean): Outcome {
+        // A DPS provider's own SMS (IDLC installment / maturity), recognised by content whatever the sender.
+        val dps = if (SmsParser.isOtp(body)) null else DpsSms.parse(body)
+        if (dps != null) {
+            val key = "dps:" + Util.sha1(body.replace(WHITESPACE, " ").trim())
+            if (!dues.addDpsEvent(dps, key, timestamp)) return Outcome.DUPLICATE
+            dues.onDpsActivity(dps.provider, dao.allTxns(), live)
+            return Outcome.DUE
+        }
+        return when (val r = SmsParser.parse(sender, body, prefs.senderMap())) {
             ParseResult.NotTracked -> Outcome.IGNORED
             ParseResult.Otp -> Outcome.OTP
 
@@ -103,7 +113,7 @@ class LedgerRepository(
                 } else {
                     r.balance?.let { addBalance(r.account, it, timestamp, "t:$key") }
                     when (r.tag) {
-                        TxnTag.DPS -> dues.recordDpsPayment(r.counterparty ?: "DPS", r.amount, timestamp, live)
+                        TxnTag.DPS -> dues.onDpsActivity(DpsSms.providerOf(r.counterparty ?: "DPS"), dao.allTxns(), live)
                         TxnTag.LOAN_REPAY -> dues.recordLoanRepayment(r.amount, timestamp, live)
                         TxnTag.LOAN_IN, null -> Unit
                     }
@@ -111,8 +121,57 @@ class LedgerRepository(
                 }
             }
         }
+    }
 
     private suspend fun rules(): Map<String, String> = dao.rules().associate { it.keyword to it.category }
+
+    /**
+     * Re-reads every stored SMS and statement row with the current parser, then recomputes
+     * own-account transfers, loans and DPS. Fixes data recorded by older versions; user-set
+     * categories are kept.
+     */
+    suspend fun rebuild() {
+        lock.withLock {
+            val rules = rules()
+            val senders = prefs.senderMap()
+            val changed = mutableListOf<TxnEntity>()
+            for (t in dao.allTxns()) {
+                val body = t.body ?: continue
+                val direction = if (t.direction == Direction.OUT.name) Direction.OUT else Direction.IN
+                when (t.source) {
+                    TxnSource.SMS -> when (val r = SmsParser.parse(t.sender.orEmpty(), body, senders)) {
+                        // Older versions stored loan notices as income.
+                        is ParseResult.LoanNotice -> {
+                            dao.softDelete(t.id)
+                            dao.deleteBalance("t:" + t.dedupeKey)
+                            dues.addLoan(r, t.dedupeKey, t.timestamp, live = false)
+                        }
+                        is ParseResult.Transaction -> if (!t.categoryLocked) {
+                            val category = Categorizer.categorize(r.account, r.direction, body, r.counterparty, rules, r.tag)
+                            if (category != t.category) changed += t.copy(category = category)
+                        }
+                        else -> Unit
+                    }
+                    TxnSource.STATEMENT -> if (!t.categoryLocked) {
+                        val tag = SmsParser.tagFor(direction, body)
+                        val category = Categorizer.categorize(t.acc(), direction, body, t.counterparty, rules, tag)
+                        if (category != t.category) changed += t.copy(category = category)
+                    }
+                }
+            }
+            dao.updateTxns(changed)
+
+            val current = dao.allTxns()
+            val transfers = TransferPairing.selfTransferIds(current)
+            dao.updateTxns(current.filter { it.id in transfers && it.category != Categories.SELF_TRANSFER }
+                .map { it.copy(category = Categories.SELF_TRANSFER) })
+
+            dues.rebuild(dao.allTxns())
+        }
+        DuesWidget.refresh(context)
+    }
+
+    private fun TxnEntity.acc(): Account = Account.of(account)
 
     /** Reads past SMS from the inbox, oldest first. Safe to repeat. */
     suspend fun importInbox(resolver: ContentResolver, sinceMs: Long, onProgress: (Int) -> Unit): ImportStats =
@@ -176,9 +235,9 @@ class LedgerRepository(
         )
     }
 
-    /** Saves edits; [rememberRule] applies the category to this counterparty now and in future. */
+    /** Saves edits from the user; their category is locked against rebuilds. */
     suspend fun save(t: TxnEntity, rememberRule: Boolean) {
-        dao.updateTxn(t)
+        dao.updateTxn(t.copy(categoryLocked = true))
         val counterparty = t.counterparty?.trim()?.lowercase()
         if (rememberRule && !counterparty.isNullOrEmpty()) {
             dao.upsertRule(RuleEntity(counterparty, t.category))
@@ -201,6 +260,7 @@ class LedgerRepository(
         dao.clearRules()
         dao.clearDues()
         dao.clearStatements()
+        dao.clearDpsEvents()
         DuesWidget.refresh(context)
     }
 

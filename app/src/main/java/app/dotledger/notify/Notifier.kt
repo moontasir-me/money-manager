@@ -42,6 +42,10 @@ object Notifier {
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     fun reminder(ctx: Context, id: Long, title: String, text: String) = post(ctx, CH_DUES, (10_000 + id).toInt(), title, text)
+    /** One notification per provider, so the bKash and IDLC SMS of one installment don't stack. */
+    fun dps(ctx: Context, provider: String, title: String, text: String) =
+        post(ctx, CH_ACTIVITY, 400_000 + (provider.hashCode() and 0xFFFF), title, text)
+
     fun activity(ctx: Context, title: String, text: String) =
         post(ctx, CH_ACTIVITY, (System.currentTimeMillis() % 100_000).toInt() + 200_000, title, text)
 

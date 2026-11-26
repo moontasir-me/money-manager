@@ -81,6 +81,29 @@ interface LedgerDao {
     @Update
     suspend fun updateDue(d: DueEntity)
 
+    @Query("SELECT * FROM dues WHERE kind = 'LOAN' ORDER BY createdAt, id")
+    suspend fun allLoans(): List<DueEntity>
+
+    @Update
+    suspend fun updateDues(dues: List<DueEntity>)
+
+    @Update
+    suspend fun updateTxns(txns: List<TxnEntity>)
+
+    @Query("SELECT * FROM dues WHERE kind = 'DPS'")
+    suspend fun dpsDues(): List<DueEntity>
+
+    @Query("DELETE FROM dues WHERE id = :id")
+    suspend fun deleteDue(id: Long)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertDpsEvent(e: DpsEventEntity): Long
+
+    @Query("SELECT * FROM dps_events ORDER BY timestamp")
+    suspend fun dpsEvents(): List<DpsEventEntity>
+
+    @Query("DELETE FROM dps_events") suspend fun clearDpsEvents()
+
     @Query("DELETE FROM dues") suspend fun clearDues()
 
     @Query("SELECT * FROM balances ORDER BY timestamp")

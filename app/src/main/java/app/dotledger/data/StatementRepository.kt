@@ -11,6 +11,7 @@ import app.dotledger.model.Account
 import app.dotledger.model.Direction
 import app.dotledger.notify.Notifier
 import app.dotledger.sms.Categorizer
+import app.dotledger.sms.SmsParser
 import app.dotledger.statement.AppTx
 import app.dotledger.statement.Recon
 import app.dotledger.statement.Reconciler
@@ -100,6 +101,7 @@ class StatementRepository(
         )
         // Stamped at the end of the statement's last day, so any newer SMS balance still wins.
         statement.closing?.let { ledger.addBalance(account, it, Util.startOf(to.plusDays(1)) - 1, "stmt:${account.name}:$month") }
+        ledger.rebuild()
         return result
     }
 
@@ -112,13 +114,14 @@ class StatementRepository(
             dao.insertTxn(
                 TxnEntity(
                     account = account.name, direction = direction.name, amount = abs(r.amount),
-                    category = Categorizer.categorize(account, direction, r.desc, desc, rules),
+                    category = Categorizer.categorize(account, direction, r.desc, desc, rules, SmsParser.tagFor(direction, r.desc)),
                     counterparty = desc?.take(40), timestamp = Util.startOf(r.date) + NOON_MS,
                     source = TxnSource.STATEMENT, body = r.desc,
                     dedupeKey = "s:" + Util.sha1("${account.name}|${r.date}|${r.amount}|${r.desc}"),
                 ),
             )
         }
+        ledger.rebuild()
     }
 
     /** From the 10th, once a month: remind to cross-check last month's statements. */

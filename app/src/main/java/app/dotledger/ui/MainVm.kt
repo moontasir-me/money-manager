@@ -50,6 +50,23 @@ class MainVm(app: Application) : AndroidViewModel(app) {
     val dues = stream(c.dao.observeActiveDues())
     val statements = stream(c.dao.observeStatements())
 
+    init {
+        // One-time repair of data recorded by older versions (loan notices as income,
+        // repayments never applied, own transfers counted twice).
+        if (prefs.rebuiltFor < DATA_VERSION) {
+            viewModelScope.launch {
+                runCatching {
+                    // DPS provider SMS (IDLC) were never stored before, so read the inbox again first.
+                    if (has(Manifest.permission.READ_SMS)) {
+                        val since = System.currentTimeMillis() - UPGRADE_IMPORT_DAYS * DAY_MS
+                        ledger.importInbox(getApplication<Application>().contentResolver, since) {}
+                    }
+                    ledger.rebuild()
+                }.onSuccess { prefs.rebuiltFor = DATA_VERSION }
+            }
+        }
+    }
+
     // ---------- low-balance limits ----------
 
     private val _lowLimits = MutableStateFlow(readLimits())
@@ -100,6 +117,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             importMsg = try {
                 val s = ledger.importInbox(getApplication<Application>().contentResolver, since) { importMsg = "SCANNED $it…" }
+                ledger.rebuild()
                 "${s.added} NEW · ${s.balances} BALANCE · ${s.otp} OTP SKIPPED · ${s.unmatched} UNREAD OF ${s.scanned}"
             } catch (e: Exception) {
                 "IMPORT FAILED: ${e.message ?: e.javaClass.simpleName}"
@@ -109,8 +127,18 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun reprocess() = viewModelScope.launch { importMsg = "${ledger.reprocessUnmatched()} RECOVERED" }
+    fun reprocess() = viewModelScope.launch {
+        val recovered = ledger.reprocessUnmatched()
+        ledger.rebuild()
+        importMsg = "$recovered RECOVERED"
+    }
     fun clearUnmatched() = viewModelScope.launch { ledger.clearUnmatched() }
+
+    /** Re-reads all stored entries with the current rules (loans, DPS, transfers, categories). */
+    fun rebuild() = viewModelScope.launch {
+        importMsg = "CHECKING…"
+        importMsg = runCatching { ledger.rebuild() }.fold({ "ALL ENTRIES RE-CHECKED" }, { "CHECK FAILED" })
+    }
 
     // ---------- phone balance (USSD) ----------
 
@@ -168,7 +196,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
 
     fun saveDue(d: DueEntity) = viewModelScope.launch { duesRepo.save(d) }
     fun markDuePaid(d: DueEntity) = viewModelScope.launch { duesRepo.markPaid(d) }
-    fun stopDue(d: DueEntity) = viewModelScope.launch { duesRepo.save(d.copy(active = false)) }
+    fun stopDue(d: DueEntity) = viewModelScope.launch { duesRepo.stop(d) }
 
     // ---------- statement upload ----------
 
@@ -223,5 +251,9 @@ class MainVm(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val DAY_MS = 24 * 60 * 60 * 1000L
+
+        /** Bump when stored data needs a rebuild after an update. */
+        const val DATA_VERSION = 5
+        const val UPGRADE_IMPORT_DAYS = 365L
     }
 }

@@ -79,7 +79,7 @@ object SmsParser {
             "cashout", "send money", "sent", "payment", "paid", "purchase", "purchased", "spent",
             "deducted", "transferred to", "transfer to", "fund transfer", "bill pay", "pay bill",
             "pos", "e-com", "ecom", "atm", "from your a/c", "from your ac", "from your account",
-            "from your card", "from a/c", "charged", "repayment", "installment",
+            "from your card", "from a/c", "charged", "repayment", "repaid", "repay", "installment", "auto debit",
             "কাটা হয়েছে", "কাটা",
         ) + kw(
             Direction.IN,
@@ -90,7 +90,7 @@ object SmsParser {
         ) + kw(null, "recharge", "recharged", "mobile recharge", "রিচার্জ")
 
     private val MARKER = Regex(
-        "(?i)\\b(successful|successfully|success|debited|credited|withdrawn|received|deposited|paid|" +
+        "(?i)\\b(successful|successfully|success|debited|credited|withdrawn|received|deposited|paid|repaid|" +
             "purchased|deducted|recharged|transferred|sent|refunded|reversed|charged|added)\\b|কাটা হয়েছে|সফল|জমা হয়েছে",
     )
     private val TRX = Regex(
@@ -155,8 +155,16 @@ object SmsParser {
             "repayment\\s+of\\s+tk\\.?\\s*$N2\\s+is\\s+due\\s+on\\s+(\\d{1,2})[/-](\\d{1,2})[/-](\\d{2,4})",
     )
     private val LOAN = Regex("(?i)\\bloan\\b")
-    private val REPAY = Regex("(?i)\\b(repayment|installment|instalment|emi)\\b")
+    private val REPAY = Regex("(?i)\\b(repayment|repaid|repay|installment|instalment|emi)\\b")
     private val DPS = Regex("(?i)\\bdps\\b")
+
+    /** Loan / DPS tag from any text (SMS body or statement description). */
+    fun tagFor(direction: Direction, text: String): TxnTag? = when {
+        direction == Direction.OUT && DPS.containsMatchIn(text) -> TxnTag.DPS
+        direction == Direction.OUT && REPAY.containsMatchIn(text) -> TxnTag.LOAN_REPAY
+        direction == Direction.IN && LOAN.containsMatchIn(text) -> TxnTag.LOAN_IN
+        else -> null
+    }
 
     fun parseBody(account: Account, body: String): ParseResult {
         LOAN_NOTICE.find(body)?.let { m ->
@@ -179,13 +187,7 @@ object SmsParser {
             val dir = direction(body, main, account)
             val marked = trxId != null || balance != null || MARKER.containsMatchIn(body)
             if (dir != null && marked) {
-                val tag = when {
-                    dir == Direction.OUT && DPS.containsMatchIn(body) -> TxnTag.DPS
-                    dir == Direction.OUT && REPAY.containsMatchIn(body) -> TxnTag.LOAN_REPAY
-                    dir == Direction.IN && LOAN.containsMatchIn(body) -> TxnTag.LOAN_IN
-                    else -> null
-                }
-                return ParseResult.Transaction(account, dir, main.value, fee, balance, counterparty(body, main), trxId, tag)
+                return ParseResult.Transaction(account, dir, main.value, fee, balance, counterparty(body, main), trxId, tagFor(dir, body))
             }
         }
         if (balance != null) return ParseResult.BalanceOnly(account, balance)
