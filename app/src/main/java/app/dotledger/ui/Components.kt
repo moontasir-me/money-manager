@@ -1,0 +1,377 @@
+package app.dotledger.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.dotledger.data.TxnEntity
+import app.dotledger.ui.theme.N
+import java.time.YearMonth
+import kotlin.math.roundToInt
+
+val Mono = FontFamily.Monospace
+
+@Composable
+fun Label(text: String, modifier: Modifier = Modifier, color: Color = N.c.dim, size: TextUnit = 11.sp) {
+    Text(
+        text.uppercase(), modifier, color = color, fontFamily = Mono, fontSize = size,
+        letterSpacing = 1.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+fun Body(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = N.c.text,
+    size: TextUnit = 15.sp,
+    weight: FontWeight = FontWeight.Normal,
+    maxLines: Int = Int.MAX_VALUE,
+) {
+    Text(
+        text, modifier, color = color, fontSize = size, fontWeight = weight, maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis, lineHeight = size * 1.35f,
+    )
+}
+
+fun Modifier.tap(onClick: () -> Unit): Modifier = composed {
+    clickable(remember { MutableInteractionSource() }, null, onClick = onClick)
+}
+
+fun Modifier.dotGrid(color: Color, spacing: Dp = 14.dp, radius: Dp = 1.dp): Modifier = drawBehind {
+    val s = spacing.toPx()
+    val r = radius.toPx()
+    var y = s / 2
+    while (y < size.height) {
+        var x = s / 2
+        while (x < size.width) {
+            drawCircle(color, r, Offset(x, y)); x += s
+        }
+        y += s
+    }
+}
+
+@Composable
+fun NCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    padding: Dp = 20.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(24.dp)
+    Column(
+        modifier.clip(shape).background(N.c.surface)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(padding),
+        content = content,
+    )
+}
+
+@Composable
+fun Pill(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = N.c
+    Box(
+        modifier.clip(CircleShape)
+            .background(if (selected) c.red else Color.Transparent)
+            .border(1.dp, if (selected) c.red else c.line, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text.uppercase(), color = if (selected) Color.White else c.text, fontFamily = Mono, fontSize = 12.sp,
+            letterSpacing = 1.2.sp, maxLines = 1)
+    }
+}
+
+@Composable
+fun NButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    filled: Boolean = true,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+) {
+    val c = N.c
+    val bg = when { !filled -> Color.Transparent; else -> c.red }
+    val fg = when { !filled && danger -> c.red; !filled -> c.text; else -> Color.White }
+    val stroke = when { filled -> bg; danger -> c.red; else -> c.line }
+    Box(
+        modifier.alpha(if (enabled) 1f else 0.4f).clip(CircleShape).background(bg)
+            .border(1.dp, stroke, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text.uppercase(), color = fg, fontFamily = Mono, fontSize = 13.sp, letterSpacing = 1.5.sp, maxLines = 1)
+    }
+}
+
+@Composable
+fun NField(
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    keyboard: KeyboardOptions = KeyboardOptions.Default,
+    singleLine: Boolean = true,
+    mono: Boolean = false,
+    size: TextUnit = 15.sp,
+) {
+    val c = N.c
+    val family = if (mono) Mono else FontFamily.Default
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surface2)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        singleLine = singleLine,
+        keyboardOptions = keyboard,
+        cursorBrush = SolidColor(c.red),
+        textStyle = TextStyle(color = c.text, fontSize = size, fontFamily = family),
+        decorationBox = { inner ->
+            Box {
+                if (value.isEmpty()) Text(placeholder, color = c.dim, fontSize = size, fontFamily = family)
+                inner()
+            }
+        },
+    )
+}
+
+@Composable
+fun RedDot(modifier: Modifier = Modifier, size: Dp = 6.dp) {
+    Box(modifier.size(size).clip(CircleShape).background(N.c.red))
+}
+
+@Composable
+fun DotBar(
+    fraction: Float,
+    modifier: Modifier = Modifier,
+    dots: Int = 28,
+    color: Color = N.c.red,
+    dot: Dp = 6.dp,
+    off: Color = N.c.faint,
+) {
+    val f = fraction.coerceIn(0f, 1f)
+    val lit = if (f > 0f) maxOf(1, (f * dots).roundToInt()) else 0
+    Canvas(modifier.fillMaxWidth().height(dot)) {
+        val step = size.width / dots
+        val r = minOf(step, size.height) * 0.4f
+        for (i in 0 until dots) drawCircle(if (i < lit) color else off, r, Offset(step * i + step / 2, size.height / 2))
+    }
+}
+
+/** Glyph-matrix style column chart: one column of dots per day. */
+@Composable
+fun DotChart(values: LongArray, highlight: Int, modifier: Modifier = Modifier, rows: Int = 10) {
+    val on = N.c.red
+    val red = N.c.text
+    val off = N.c.faint
+    Canvas(modifier.fillMaxWidth().height(110.dp)) {
+        if (values.isEmpty()) return@Canvas
+        val step = size.width / values.size
+        val rowStep = size.height / rows
+        val r = minOf(step, rowStep) * 0.36f
+        val max = values.maxOrNull()?.takeIf { it > 0 } ?: 1L
+        for (i in values.indices) {
+            val lit = if (values[i] > 0) maxOf(1, ((values[i].toDouble() / max) * rows).roundToInt()) else 0
+            for (j in 0 until rows) {
+                val color = if (j < lit) (if (i == highlight) red else on) else off
+                drawCircle(color, r, Offset(step * i + step / 2, size.height - rowStep * j - rowStep / 2))
+            }
+        }
+    }
+}
+
+@Composable
+fun Header(title: String, right: String? = null) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        RedDot(size = 10.dp)
+        Spacer(Modifier.width(12.dp))
+        DotText(title, pitch = 3.6.dp)
+        Spacer(Modifier.weight(1f))
+        if (right != null) Label(right)
+    }
+}
+
+@Composable
+private fun ArrowBtn(symbol: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).alpha(if (enabled) 1f else 0.3f).clip(CircleShape).border(1.dp, N.c.line, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(symbol, color = N.c.text, fontSize = 18.sp, fontFamily = Mono) }
+}
+
+@Composable
+fun MonthSwitcher(month: YearMonth, onChange: (YearMonth) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        ArrowBtn("‹") { onChange(month.minusMonths(1)) }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Label(Fmt.monthLabel(month), color = N.c.text, size = 13.sp)
+        }
+        ArrowBtn("›", enabled = month < YearMonth.now()) { onChange(month.plusMonths(1)) }
+    }
+}
+
+/** Integer part in dots, decimals in small mono – reads instantly, keeps paisa visible. */
+@Composable
+fun AmountDots(
+    paisa: Long?,
+    pitch: Dp,
+    modifier: Modifier = Modifier,
+    prefix: String = "৳",
+    color: Color = N.c.text,
+    fracColor: Color = N.c.dim,
+    prefixColor: Color = N.c.dim,
+) {
+    val c = N.c
+    Row(modifier, verticalAlignment = Alignment.Bottom) {
+        if (prefix.isNotEmpty()) {
+            Text(prefix, color = prefixColor, fontSize = (pitch.value * 3.4f).sp, modifier = Modifier.padding(end = 6.dp))
+        }
+        if (paisa == null) {
+            DotText("--", pitch = pitch, color = fracColor)
+        } else {
+            DotText((if (paisa < 0) "-" else "") + Fmt.whole(paisa), pitch = pitch, color = color, modifier = Modifier.weight(1f, fill = false))
+            Text(Fmt.frac(paisa), color = fracColor, fontFamily = Mono, fontSize = (pitch.value * 2.6f).coerceAtLeast(10f).sp,
+                modifier = Modifier.padding(start = 4.dp))
+        }
+    }
+}
+
+@Composable
+fun TxnRow(t: TxnEntity, onClick: () -> Unit, showDate: Boolean = false) {
+    val c = N.c
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(if (t.isOut()) c.surface2 else c.redSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            DotText(t.acc().short, pitch = 2.6.dp, color = if (t.isOut()) c.text else c.red)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Body(t.counterparty ?: t.category, maxLines = 1)
+            val whenStr = if (showDate) Fmt.shortDate(t.timestamp) + " " + Fmt.time(t.timestamp) else Fmt.time(t.timestamp)
+            Label("${t.category} · $whenStr", size = 10.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                Fmt.signed(t),
+                color = when { !t.counted() -> c.dim; t.isOut() -> c.text; else -> c.red },
+                fontFamily = Mono, fontSize = 15.sp, maxLines = 1,
+            )
+            if (t.fee > 0) Label("FEE " + Fmt.money(t.fee), size = 10.sp)
+        }
+    }
+}
+
+@Composable
+fun Hairline(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(N.c.line))
+}
+
+@Composable
+fun Empty(text: String) {
+    NCard(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(120.dp).dotGrid(N.c.faint), contentAlignment = Alignment.Center) {
+            Label(text, color = N.c.dim)
+        }
+    }
+}
+
+/** Section title: a red tick, then a mono label, optional action on the right. */
+@Composable
+fun SectionTitle(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 3.dp, height = 12.dp).clip(RoundedCornerShape(2.dp)).background(N.c.red))
+        Spacer(Modifier.width(8.dp))
+        Label(text, color = N.c.text)
+        Spacer(Modifier.weight(1f))
+        if (action != null && onAction != null) Label(action, Modifier.tap(onAction), color = N.c.red)
+    }
+}
+
+/**
+ * Glyph-style dot ring used as a decoration on the hero widget. A few dots are lit red; the
+ * share that is lit follows [fraction] (spent ÷ income) so it also carries information.
+ */
+@Composable
+fun DotRing(fraction: Float, modifier: Modifier = Modifier, rings: Int = 5) {
+    val c = N.c
+    val lit = c.red
+    val dim = c.onInk.copy(alpha = 0.22f)
+    val f = fraction.coerceIn(0f, 1f)
+    Canvas(modifier) {
+        val cx = size.width / 2
+        val cy = size.height / 2
+        val maxR = minOf(cx, cy)
+        // rings start one step out, leaving an empty centre for the % label
+        val step = maxR / (rings + 1.5f)
+        val dotR = step * 0.15f
+        for (ring in 1..rings) {
+            val r = step * (ring + 1)
+            val n = (2 * Math.PI * r / (step * 0.62f)).toInt().coerceAtLeast(6)
+            for (i in 0 until n) {
+                val a = -Math.PI / 2 + 2 * Math.PI * i / n
+                // Only the outer ring carries meaning: a red arc for spent ÷ income.
+                val red = ring == rings && i < (f * n).toInt()
+                drawCircle(
+                    if (red) lit else dim, if (red) dotR * 1.25f else dotR,
+                    Offset(cx + (r * Math.cos(a)).toFloat(), cy + (r * Math.sin(a)).toFloat()),
+                )
+            }
+        }
+    }
+}
+
+/** Card heading: small red tick + mono label. */
+@Composable
+fun CardTitle(text: String, color: Color = N.c.text) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 3.dp, height = 12.dp).clip(RoundedCornerShape(2.dp)).background(N.c.red))
+        Spacer(Modifier.width(8.dp))
+        Label(text, color = color)
+    }
+}

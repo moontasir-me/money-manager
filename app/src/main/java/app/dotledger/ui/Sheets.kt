@@ -1,0 +1,342 @@
+package app.dotledger.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.dotledger.data.DueEntity
+import app.dotledger.data.TxnEntity
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import java.time.LocalDate
+import app.dotledger.model.Account
+import app.dotledger.model.Categories
+import app.dotledger.model.Direction
+import app.dotledger.ui.theme.N
+import kotlinx.coroutines.launch
+
+fun categoriesFor(d: Direction, custom: List<String>): List<String> =
+    (if (d == Direction.OUT) Categories.expense else Categories.income) + custom + Categories.neutral
+
+@Composable
+private fun DragHandle() {
+    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(N.c.line))
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String?) {
+    if (value.isNullOrBlank()) return
+    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Label(label, Modifier.width(132.dp))
+        Body(value, Modifier.weight(1f), size = 14.sp)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CategoryPicker(
+    dir: Direction,
+    selected: String,
+    custom: List<String>,
+    onSelect: (String) -> Unit,
+    onAdd: (String) -> Unit,
+) {
+    var adding by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val list = categoriesFor(dir, custom).let { if (selected in it) it else it + selected }
+        list.forEach { c -> Pill(c, c == selected, { onSelect(c) }) }
+        Pill("+ New", false, { adding = !adding })
+    }
+    if (adding) {
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            NField(newName, { newName = it.take(24) }, "Category name", Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            NButton("Add", {
+                val n = newName.trim()
+                if (n.isNotEmpty()) { onAdd(n); onSelect(n); newName = ""; adding = false }
+            })
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val dir = if (t.isOut()) Direction.OUT else Direction.IN
+    var custom by remember { mutableStateOf(vm.prefs.customCats(dir)) }
+    var cat by remember(t.id) { mutableStateOf(t.category) }
+    var note by remember(t.id) { mutableStateOf(t.note.orEmpty()) }
+    var rememberRule by remember(t.id) { mutableStateOf(false) }
+    var showSms by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    fun close() = scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = N.c.surface,
+        dragHandle = { DragHandle() }) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().imePadding(),
+        ) {
+            Label(if (t.isOut()) "MONEY OUT · ${t.acc().label}" else "MONEY IN · ${t.acc().label}")
+            Spacer(Modifier.height(14.dp))
+            AmountDots(
+                if (t.isOut()) -t.amount else t.amount, pitch = 6.dp,
+                color = if (t.isOut()) N.c.text else N.c.red, fracColor = N.c.red, prefixColor = N.c.red,
+            )
+            Spacer(Modifier.height(18.dp))
+            InfoRow("WHEN", Fmt.full(t.timestamp))
+            InfoRow(if (t.isOut()) "TO" else "FROM", t.counterparty)
+            InfoRow("FEE", if (t.fee > 0) Fmt.money(t.fee) else null)
+            InfoRow("BALANCE AFTER", t.balanceAfter?.let { Fmt.money(it) })
+            InfoRow("TRX ID", t.trxId)
+            InfoRow("SOURCE", if (t.source == "SMS") "SMS · ${t.sender}" else "MANUAL")
+
+            Spacer(Modifier.height(18.dp))
+            Label("CATEGORY")
+            Spacer(Modifier.height(10.dp))
+            CategoryPicker(dir, cat, custom, { cat = it }) { vm.prefs.addCustomCat(dir, it); custom = vm.prefs.customCats(dir) }
+
+            if (!t.counterparty.isNullOrBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth().tap { rememberRule = !rememberRule }, verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(20.dp).clip(RoundedCornerShape(6.dp))
+                            .background(if (rememberRule) N.c.red else N.c.surface2),
+                        contentAlignment = Alignment.Center,
+                    ) { if (rememberRule) Text("✓", color = N.c.bg, fontSize = 13.sp) }
+                    Spacer(Modifier.width(10.dp))
+                    Body("Always use this for “${t.counterparty}”", size = 14.sp, color = N.c.dim, maxLines = 1)
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Label("NOTE")
+            Spacer(Modifier.height(10.dp))
+            NField(note, { note = it.take(200) }, "Add a note", singleLine = false)
+
+            if (!t.body.isNullOrBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Label(if (showSms) "HIDE SMS" else "VIEW ORIGINAL SMS", Modifier.tap { showSms = !showSms }, color = N.c.text)
+                if (showSms) {
+                    Spacer(Modifier.height(8.dp))
+                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(N.c.surface2).padding(14.dp)) {
+                        Text(t.body, color = N.c.dim, fontFamily = Mono, fontSize = 12.sp, lineHeight = 17.sp)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                NButton("Delete", { confirmDelete = true }, Modifier.weight(1f), filled = false, danger = true)
+                NButton("Save", {
+                    vm.save(t.copy(category = cat, note = note.trim().ifBlank { null }), rememberRule)
+                    close()
+                }, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = N.c.surface,
+            title = { Label("DELETE ENTRY?", color = N.c.text, size = 13.sp) },
+            text = { Body("It will be hidden and won't come back on re-import.", color = N.c.dim, size = 14.sp) },
+            confirmButton = {
+                TextButton({ confirmDelete = false; vm.delete(t); close() }) { Label("DELETE", color = N.c.red) }
+            },
+            dismissButton = { TextButton({ confirmDelete = false }) { Label("CANCEL", color = N.c.text) } },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSheet(vm: MainVm, onDismiss: () -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var dir by remember { mutableStateOf(Direction.OUT) }
+    var account by remember { mutableStateOf(Account.CASH) }
+    var amount by remember { mutableStateOf("") }
+    var cat by remember { mutableStateOf("Food") }
+    var note by remember { mutableStateOf("") }
+    var custom by remember(dir) { mutableStateOf(vm.prefs.customCats(dir)) }
+    val parsed = Fmt.parseInput(amount)
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = N.c.surface,
+        dragHandle = { DragHandle() }) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().imePadding()) {
+            Label("NEW ENTRY")
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Money out", dir == Direction.OUT, { dir = Direction.OUT; cat = "Food" })
+                Pill("Money in", dir == Direction.IN, { dir = Direction.IN; cat = "Received" })
+            }
+            Spacer(Modifier.height(16.dp))
+            NField(amount, { s -> amount = s.filter { it.isDigit() || it == '.' || it == ',' }.take(12) }, "0.00",
+                keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal), mono = true, size = 28.sp)
+            Spacer(Modifier.height(18.dp))
+            Label("ACCOUNT")
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(Account.CASH, Account.BKASH, Account.EBL, Account.DBBL).forEach { a ->
+                    Pill(a.label, a == account, { account = a })
+                }
+            }
+            if (account != Account.CASH) {
+                Spacer(Modifier.height(8.dp))
+                Label("BALANCE FOR ${account.label} COMES FROM SMS", size = 10.sp)
+            }
+            Spacer(Modifier.height(18.dp))
+            Label("CATEGORY")
+            Spacer(Modifier.height(10.dp))
+            CategoryPicker(dir, cat, custom, { cat = it }) { vm.prefs.addCustomCat(dir, it); custom = vm.prefs.customCats(dir) }
+            Spacer(Modifier.height(18.dp))
+            NField(note, { note = it.take(80) }, "What was it? (optional)")
+            Spacer(Modifier.height(24.dp))
+            NButton("Save", {
+                if (parsed != null) {
+                    vm.addManual(account, dir, parsed, cat, note.trim())
+                    scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+                }
+            }, Modifier.fillMaxWidth(), enabled = parsed != null)
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+/** Edit / create a due. [due] == null creates a manual monthly reminder. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var title by remember { mutableStateOf(due?.title ?: "") }
+    var amount by remember { mutableStateOf(due?.amount?.let { Fmt.money(it).replace(",", "") } ?: "") }
+    var next by remember { mutableStateOf(due?.nextDue ?: LocalDate.now().plusMonths(1).toEpochDay()) }
+    var pickDate by remember { mutableStateOf(false) }
+    val parsed = Fmt.parseInput(amount)
+    fun close() = scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = N.c.surface,
+        dragHandle = { DragHandle() }) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().imePadding()) {
+            Label(if (due == null) "NEW MONTHLY REMINDER" else "${due.kind} · ${Fmt.dueIn(due.nextDue)}")
+            Spacer(Modifier.height(14.dp))
+            if (due != null) {
+                AmountDots(due.amount, pitch = 6.dp, fracColor = N.c.red, prefixColor = N.c.red)
+                Spacer(Modifier.height(14.dp))
+                if (due.kind == "LOAN" && due.principal != null) {
+                    InfoRow("BORROWED", Fmt.money(due.principal))
+                    InfoRow("REPAID", Fmt.money(due.paid))
+                    InfoRow("LEFT", Fmt.money((due.principal - due.paid).coerceAtLeast(0)))
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+            Label("NAME")
+            Spacer(Modifier.height(8.dp))
+            NField(title, { title = it.take(40) }, "e.g. Rent, Card bill, DPS")
+            Spacer(Modifier.height(14.dp))
+            Label(if (due?.kind == "LOAN") "INSTALLMENT" else "AMOUNT")
+            Spacer(Modifier.height(8.dp))
+            NField(amount, { s -> amount = s.filter { it.isDigit() || it == '.' }.take(12) }, "0.00",
+                keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal), mono = true)
+            Spacer(Modifier.height(14.dp))
+            Label("NEXT DUE")
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Body(Fmt.epochDay(next) + " " + LocalDate.ofEpochDay(next).year, Modifier.weight(1f), size = 16.sp)
+                Pill("Change", false, { pickDate = true })
+            }
+            Spacer(Modifier.height(8.dp))
+            Label("REMINDERS 3 DAYS BEFORE, 1 DAY BEFORE AND ON THE DAY", size = 10.sp)
+
+            Spacer(Modifier.height(24.dp))
+            if (due != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    NButton("Stop", { vm.stopDue(due); close() }, Modifier.weight(1f), filled = false, danger = true)
+                    NButton("Paid", { vm.markDuePaid(due); close() }, Modifier.weight(1f), filled = false)
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            NButton("Save", {
+                if (parsed != null && title.isNotBlank()) {
+                    vm.saveDue(
+                        due?.copy(title = title.trim(), amount = parsed, nextDue = next)
+                            ?: DueEntity(kind = "CUSTOM", title = title.trim(), amount = parsed, firstDue = next,
+                                nextDue = next, createdAt = System.currentTimeMillis(), dedupeKey = "c:" + System.nanoTime()),
+                    )
+                    close()
+                }
+            }, Modifier.fillMaxWidth(), enabled = parsed != null && title.isNotBlank())
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+
+    if (pickDate) {
+        val picker = rememberDatePickerState(initialSelectedDateMillis = next * 86_400_000L)
+        DatePickerDialog(
+            onDismissRequest = { pickDate = false },
+            confirmButton = {
+                TextButton({
+                    picker.selectedDateMillis?.let { next = it / 86_400_000L }
+                    pickDate = false
+                }) { Label("OK", color = N.c.text) }
+            },
+            dismissButton = { TextButton({ pickDate = false }) { Label("CANCEL", color = N.c.text) } },
+            colors = DatePickerDefaults.colors(containerColor = N.c.surface),
+        ) {
+            DatePicker(
+                picker,
+                colors = DatePickerDefaults.colors(
+                    containerColor = N.c.surface,
+                    selectedDayContainerColor = N.c.red,
+                    todayDateBorderColor = N.c.red,
+                    todayContentColor = N.c.text,
+                ),
+            )
+        }
+    }
+}

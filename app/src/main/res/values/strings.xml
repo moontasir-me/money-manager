@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Ledger</string>
+    <string name="widget_desc">Next loan and DPS dates</string>
+    <string name="widget_label">Dues</string>
+</resources>

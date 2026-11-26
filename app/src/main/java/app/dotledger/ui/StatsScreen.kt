@@ -1,0 +1,171 @@
+package app.dotledger.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.dotledger.model.Account
+import app.dotledger.model.Categories
+import app.dotledger.ui.theme.N
+import java.time.LocalDate
+import java.time.YearMonth
+
+@Composable
+fun StatsScreen(vm: MainVm) {
+    val txns by vm.txns.collectAsStateWithLifecycle()
+    val allBalances by vm.allBalances.collectAsStateWithLifecycle()
+    val saved by vm.statements.collectAsStateWithLifecycle()
+    val upload = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) vm.openStatement(uri) }
+    var monthStr by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
+    val month = YearMonth.parse(monthStr)
+
+    val data = remember(txns, monthStr) {
+        val all = txns.filter { it.month() == month }
+        val inMonth = all.filter { it.counted() }
+        val prev = summarize(txns.filter { it.month() == month.minusMonths(1) })
+        val outs = inMonth.filter { it.isOut() }
+        val ins = inMonth.filter { !it.isOut() }
+        val daily = LongArray(month.lengthOfMonth())
+        outs.forEach { daily[Fmt.date(it.timestamp).dayOfMonth - 1] += it.total() }
+        StatsData(
+            summary = summarize(inMonth),
+            prevSpent = prev.spent,
+            daily = daily,
+            outByCat = outs.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.total() } }.entries.sortedByDescending { it.value }.map { it.key to it.value },
+            inByCat = ins.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.total() } }.entries.sortedByDescending { it.value }.map { it.key to it.value },
+            outByAcc = outs.groupBy { it.acc().label }.mapValues { e -> e.value.sumOf { it.total() } }.entries.sortedByDescending { it.value }.map { it.key to it.value },
+            fees = outs.sumOf { it.fee },
+            dps = all.filter { it.category == Categories.DPS }.sumOf { it.amount },
+            repaid = all.filter { it.category == Categories.LOAN_REPAY }.sumOf { it.amount },
+            borrowed = all.filter { it.category == Categories.LOAN }.sumOf { it.amount },
+            phoneUsed = all.filter { it.acc() == Account.PHONE && it.isOut() }.sumOf { it.amount },
+        )
+    }
+    val today = LocalDate.now()
+    val highlight = if (YearMonth.from(today) == month) today.dayOfMonth - 1 else -1
+
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { Header("STATS") }
+        item { MonthsCard(txns, month) { monthStr = it.toString() } }
+        item { MonthSwitcher(month) { monthStr = it.toString() } }
+        item {
+            NCard(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DotIcon(DotIcons.OUT, 14.dp, N.c.red)
+                }
+                Spacer(Modifier.height(18.dp))
+                AmountDots(data.summary.spent, pitch = 6.dp, fracColor = N.c.red, prefixColor = N.c.red)
+                Spacer(Modifier.height(12.dp))
+                val delta = if (data.prevSpent > 0) ((data.summary.spent - data.prevSpent) * 100 / data.prevSpent) else null
+                Label(
+                    listOfNotNull(
+                        delta?.let { (if (it >= 0) "+" else "") + "$it% VS ${Fmt.monthLabel(month.minusMonths(1)).substringBefore(' ')}" },
+                    ).joinToString("  ·  "),
+                )
+                Spacer(Modifier.height(20.dp))
+                DotChart(data.daily, highlight)
+                Spacer(Modifier.height(8.dp))
+
+            }
+        }
+        item { BalanceTrendCard(allBalances) }
+        item { Breakdown(DotIcons.OUT, data.outByCat, data.summary.spent) }
+        item { Breakdown(DotIcons.IN, data.inByCat, data.summary.income) }
+        item { Breakdown(DotIcons.HOME, data.outByAcc, data.summary.spent) }
+        if (data.dps > 0 || data.repaid > 0 || data.borrowed > 0) item {
+            NCard(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DotIcon(DotIcons.LOAN, 14.dp, N.c.red); Spacer(Modifier.width(10.dp)); DotIcon(DotIcons.DPS, 14.dp, N.c.red)
+                }
+                Spacer(Modifier.height(14.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (data.dps > 0) Line("DPS", data.dps)
+                    if (data.repaid > 0) Line("REPAID", data.repaid)
+                    if (data.borrowed > 0) Line("BORROWED", data.borrowed)
+                }
+            }
+        }
+        item {
+            StatementsCard(month, saved) {
+                upload.launch(arrayOf("application/pdf", "text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel"))
+            }
+        }
+        if (data.fees > 0 || data.phoneUsed > 0) item {
+            NCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (data.fees > 0) Line("FEES", data.fees)
+                    if (data.phoneUsed > 0) Line("PHONE", data.phoneUsed)
+                }
+            }
+        }
+
+    }
+}
+
+private data class StatsData(
+    val summary: Summary,
+    val prevSpent: Long,
+    val daily: LongArray,
+    val outByCat: List<Pair<String, Long>>,
+    val inByCat: List<Pair<String, Long>>,
+    val outByAcc: List<Pair<String, Long>>,
+    val fees: Long,
+    val dps: Long,
+    val repaid: Long,
+    val borrowed: Long,
+    val phoneUsed: Long,
+)
+
+@Composable
+private fun Line(label: String, value: Long) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Label(label); Spacer(Modifier.weight(1f)); Body(Fmt.money(value), size = 15.sp)
+    }
+}
+
+@Composable
+private fun Breakdown(icon: Array<String>, rows: List<Pair<String, Long>>, total: Long) {
+    NCard(Modifier.fillMaxWidth()) {
+        DotIcon(icon, 14.dp, N.c.red)
+        Spacer(Modifier.height(16.dp))
+        if (rows.isEmpty() || total <= 0) {
+            Label("—", color = N.c.dim)
+            return@NCard
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            rows.forEachIndexed { i, (name, v) ->
+                val f = v.toFloat() / total
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Body(name, Modifier.weight(1f), size = 14.sp, maxLines = 1)
+                        Label("${(f * 100).toInt()}%  ")
+                        Body(Fmt.money(v), size = 14.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    DotBar(f, dot = 5.dp, color = N.c.red.copy(alpha = (1f - i * 0.12f).coerceAtLeast(0.45f)))
+                }
+            }
+        }
+    }
+}
