@@ -80,7 +80,7 @@ fun StatsScreen(vm: MainVm) {
                 AmountDots(data.summary.spent, pitch = 6.dp, fracColor = N.c.red, prefixColor = N.c.red)
                 Spacer(Modifier.height(12.dp))
                 val delta = if (data.prevSpent > 0) ((data.summary.spent - data.prevSpent) * 100 / data.prevSpent) else null
-                Label(
+                Caption(
                     listOfNotNull(
                         delta?.let { (if (it >= 0) "+" else "") + "$it% VS ${Fmt.monthLabel(month.minusMonths(1)).substringBefore(' ')}" },
                     ).joinToString("  ·  "),
@@ -142,7 +142,7 @@ private data class StatsData(
 @Composable
 private fun Line(label: String, value: Long) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Label(label); Spacer(Modifier.weight(1f)); Body(Fmt.money(value), size = 15.sp)
+        Caption(label); Spacer(Modifier.weight(1f)); Body(Fmt.money(value), size = 15.sp)
     }
 }
 
@@ -152,7 +152,7 @@ private fun Breakdown(icon: Array<String>, rows: List<Pair<String, Long>>, total
         DotIcon(icon, 14.dp, N.c.red)
         Spacer(Modifier.height(16.dp))
         if (rows.isEmpty() || total <= 0) {
-            Label("—", color = N.c.dim)
+            Caption("—", color = N.c.dim)
             return@NCard
         }
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -161,7 +161,7 @@ private fun Breakdown(icon: Array<String>, rows: List<Pair<String, Long>>, total
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Body(name, Modifier.weight(1f), size = 14.sp, maxLines = 1)
-                        Label("${(f * 100).toInt()}%  ")
+                        Caption("${(f * 100).toInt()}%  ")
                         Body(Fmt.money(v), size = 14.sp)
                     }
                     Spacer(Modifier.height(8.dp))

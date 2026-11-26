@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/moontasir-me/money-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/moontasir-me/money-manager/actions/workflows/ci.yml)
 
-Ledger is an offline money manager for Android. It reads bKash, EBL, DBBL/Rocket and mobile-operator SMS on the phone and turns them into a ledger, account balances, loan and DPS reminders and monthly statistics. It uses a Nothing OS–style dot-matrix design.
+Ledger is an offline money manager for Android. It reads bKash, EBL, DBBL/Rocket and mobile-operator SMS on the phone and turns them into a ledger, account balances, loan and DPS reminders and monthly statistics. It uses a Nothing OS–style design: flat widget tiles, dot-matrix numbers, monochrome controls and a single red accent.
 
 <p>
-  <img src="docs/home.png" width="200" alt="Home">
-  <img src="docs/stats.png" width="200" alt="Stats">
-  <img src="docs/statement.png" width="200" alt="Statement check">
-  <img src="docs/widget.png" width="200" alt="Dues widget">
+  <img src="docs/home.png" width="200" alt="Home: widget stack and account tiles">
+  <img src="docs/stats.png" width="200" alt="Month widget">
+  <img src="docs/widget.png" width="200" alt="Dark theme: next-due widget">
+  <img src="docs/statement.png" width="200" alt="Settings">
 </p>
 
 ## Features

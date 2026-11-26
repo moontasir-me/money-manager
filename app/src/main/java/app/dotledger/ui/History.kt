@@ -50,9 +50,9 @@ fun MonthsCard(txns: List<TxnEntity>, selected: YearMonth, onSelect: (YearMonth)
         Row(verticalAlignment = Alignment.CenterVertically) {
             DotIcon(DotIcons.STATS, 14.dp, c.red)
             Spacer(Modifier.weight(1f))
-            DotIcon(DotIcons.IN, 10.dp, inColor); Spacer(Modifier.width(6.dp)); Label("IN", size = 9.sp)
+            DotIcon(DotIcons.IN, 10.dp, inColor); Spacer(Modifier.width(6.dp)); Caption("In", size = 12.sp)
             Spacer(Modifier.width(14.dp))
-            DotIcon(DotIcons.OUT, 10.dp, outColor); Spacer(Modifier.width(6.dp)); Label("OUT", size = 9.sp)
+            DotIcon(DotIcons.OUT, 10.dp, outColor); Spacer(Modifier.width(6.dp)); Caption("Out", size = 12.sp)
         }
         Spacer(Modifier.height(18.dp))
         val rows = 12
@@ -87,25 +87,25 @@ fun MonthsCard(txns: List<TxnEntity>, selected: YearMonth, onSelect: (YearMonth)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth()) {
             months.forEachIndexed { i, m ->
-                Label(m.month.name.take(1), Modifier.weight(1f), color = if (i == sel) c.red else c.dim, size = 9.sp)
+                Caption(m.month.name.take(1), Modifier.weight(1f), color = if (i == sel) c.red else c.dim, size = 12.sp)
             }
         }
         Spacer(Modifier.height(16.dp))
         Hairline(Modifier)
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Label("${now.year}", color = c.text)
+            Caption("${now.year}", color = c.text)
             Spacer(Modifier.weight(1f))
-            DotIcon(DotIcons.IN, 10.dp, inColor); Spacer(Modifier.width(6.dp)); Label(Fmt.whole(year.income), color = c.text)
+            DotIcon(DotIcons.IN, 10.dp, inColor); Spacer(Modifier.width(6.dp)); Caption(Fmt.whole(year.income), color = c.text)
             Spacer(Modifier.width(14.dp))
-            DotIcon(DotIcons.OUT, 10.dp, outColor); Spacer(Modifier.width(6.dp)); Label(Fmt.whole(year.spent), color = c.red)
+            DotIcon(DotIcons.OUT, 10.dp, outColor); Spacer(Modifier.width(6.dp)); Caption(Fmt.whole(year.spent), color = c.red)
         }
         Spacer(Modifier.height(8.dp))
         Row {
-            Label("SAVED")
+            Caption("Saved")
             Spacer(Modifier.weight(1f))
             val net = year.income - year.spent
-            Label((if (net < 0) "−" else "+") + Fmt.whole(net), color = if (net < 0) c.red else c.text)
+            Caption((if (net < 0) "−" else "+") + Fmt.whole(net), color = if (net < 0) c.red else c.text)
         }
     }
 }
@@ -155,13 +155,13 @@ fun BalanceTrendCard(all: List<BalanceEntity>) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             DotIcon(DotIcons.HOME, 14.dp, c.red)
             Spacer(Modifier.width(10.dp))
-            Label("BALANCE · 90 DAYS", color = c.text)
+            Caption("Balance · 90 days", color = c.text)
         }
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Body(Fmt.whole(points.last()), size = 22.sp)
             Spacer(Modifier.width(10.dp))
-            Label((if (change >= 0) "+" else "−") + Fmt.whole(change), color = if (change >= 0) c.text else c.red)
+            Caption((if (change >= 0) "+" else "−") + Fmt.whole(change), color = if (change >= 0) c.text else c.red)
         }
         Spacer(Modifier.height(16.dp))
         Row {
@@ -186,15 +186,15 @@ fun BalanceTrendCard(all: List<BalanceEntity>) {
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.height(96.dp), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
-                Label(Fmt.whole(high), size = 9.sp)
-                Label(Fmt.whole(low), size = 9.sp)
+                Caption(Fmt.whole(high), size = 12.sp)
+                Caption(Fmt.whole(low), size = 12.sp)
             }
         }
         Spacer(Modifier.height(10.dp))
         Row {
-            Label(Fmt.epochDay(LocalDate.now().minusDays(89).toEpochDay()), size = 9.sp)
+            Caption(Fmt.epochDay(LocalDate.now().minusDays(89).toEpochDay()), size = 12.sp)
             Spacer(Modifier.weight(1f))
-            Label("TODAY", size = 9.sp, color = c.red)
+            Caption("Today", size = 12.sp, color = c.red)
         }
     }
 }

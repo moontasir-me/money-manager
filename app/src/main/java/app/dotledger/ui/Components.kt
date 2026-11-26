@@ -70,6 +70,16 @@ fun Body(
     )
 }
 
+/** Secondary text in the system font, sentence case — the default for anything that isn't a number. */
+@Composable
+fun Caption(text: String, modifier: Modifier = Modifier, color: Color = N.c.dim, size: TextUnit = 13.sp, maxLines: Int = 1) {
+    Text(text, modifier, color = color, fontSize = size, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+}
+
+/** Tabular figures so amounts line up in lists. */
+val Tabular = TextStyle(fontFeatureSettings = "tnum")
+
+
 fun Modifier.tap(onClick: () -> Unit): Modifier = composed {
     clickable(remember { MutableInteractionSource() }, null, onClick = onClick)
 }
@@ -108,14 +118,12 @@ fun Pill(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifie
     val c = N.c
     Box(
         modifier.clip(CircleShape)
-            .background(if (selected) c.red else Color.Transparent)
-            .border(1.dp, if (selected) c.red else c.line, CircleShape)
+            .background(if (selected) c.text else c.surface2)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text.uppercase(), color = if (selected) Color.White else c.text, fontFamily = Mono, fontSize = 12.sp,
-            letterSpacing = 1.2.sp, maxLines = 1)
+        Text(text, color = if (selected) c.bg else c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -129,17 +137,25 @@ fun NButton(
     danger: Boolean = false,
 ) {
     val c = N.c
-    val bg = when { !filled -> Color.Transparent; else -> c.red }
-    val fg = when { !filled && danger -> c.red; !filled -> c.text; else -> Color.White }
-    val stroke = when { filled -> bg; danger -> c.red; else -> c.line }
+    // Monochrome pills, like Nothing OS; red is reserved for destructive actions.
+    val bg = when {
+        filled && danger -> c.red
+        filled -> c.text
+        else -> c.surface2
+    }
+    val fg = when {
+        filled && danger -> Color.White
+        filled -> c.bg
+        danger -> c.red
+        else -> c.text
+    }
     Box(
         modifier.alpha(if (enabled) 1f else 0.4f).clip(CircleShape).background(bg)
-            .border(1.dp, stroke, CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 22.dp, vertical = 15.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text.uppercase(), color = fg, fontFamily = Mono, fontSize = 13.sp, letterSpacing = 1.5.sp, maxLines = 1)
+        Text(text, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -226,7 +242,7 @@ fun Header(title: String, right: String? = null) {
         Spacer(Modifier.width(12.dp))
         DotText(title, pitch = 3.6.dp)
         Spacer(Modifier.weight(1f))
-        if (right != null) Label(right)
+        if (right != null) Caption(right)
     }
 }
 
@@ -293,16 +309,16 @@ fun TxnRow(t: TxnEntity, onClick: () -> Unit, showDate: Boolean = false) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Body(t.counterparty ?: t.category, maxLines = 1)
             val whenStr = if (showDate) Fmt.shortDate(t.timestamp) + " " + Fmt.time(t.timestamp) else Fmt.time(t.timestamp)
-            Label("${t.category} · $whenStr", size = 10.sp)
+            Caption("${t.category} · $whenStr", size = 12.sp)
         }
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 Fmt.signed(t),
                 color = when { !t.counted() -> c.dim; t.isOut() -> c.text; else -> c.red },
-                fontFamily = Mono, fontSize = 15.sp, maxLines = 1,
+                fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, style = Tabular,
             )
-            if (t.fee > 0) Label("FEE " + Fmt.money(t.fee), size = 10.sp)
+            if (t.fee > 0) Caption("Fee " + Fmt.money(t.fee), size = 11.sp)
         }
     }
 }
@@ -315,21 +331,19 @@ fun Hairline(modifier: Modifier = Modifier) {
 @Composable
 fun Empty(text: String) {
     NCard(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(120.dp).dotGrid(N.c.faint), contentAlignment = Alignment.Center) {
-            Label(text, color = N.c.dim)
+        Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
+            Caption(text)
         }
     }
 }
 
-/** Section title: a red tick, then a mono label, optional action on the right. */
+/** Section heading in the system font, with an optional action on the right. */
 @Composable
 fun SectionTitle(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 3.dp, height = 12.dp).clip(RoundedCornerShape(2.dp)).background(N.c.red))
-        Spacer(Modifier.width(8.dp))
-        Label(text, color = N.c.text)
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = N.c.text, fontSize = 19.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.weight(1f))
-        if (action != null && onAction != null) Label(action, Modifier.tap(onAction), color = N.c.red)
+        if (action != null && onAction != null) Caption(action, Modifier.tap(onAction), color = N.c.text, size = 14.sp)
     }
 }
 
@@ -366,12 +380,29 @@ fun DotRing(fraction: Float, modifier: Modifier = Modifier, rings: Int = 5) {
     }
 }
 
-/** Card heading: small red tick + mono label. */
+/** Card heading in the system font. */
 @Composable
 fun CardTitle(text: String, color: Color = N.c.text) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 3.dp, height = 12.dp).clip(RoundedCornerShape(2.dp)).background(N.c.red))
-        Spacer(Modifier.width(8.dp))
-        Label(text, color = color)
+    Text(text.lowercase().replaceFirstChar { it.uppercase() }, color = color, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+}
+
+/** Single Glyph-style ring of dots on a light surface: the red arc is [fraction] (spent ÷ income). */
+@Composable
+fun SpendRing(fraction: Float, modifier: Modifier = Modifier, dots: Int = 44) {
+    val lit = N.c.red
+    val off = N.c.line
+    val f = fraction.coerceIn(0f, 1f)
+    Canvas(modifier) {
+        val r = minOf(size.width, size.height) / 2f * 0.9f
+        val dot = r * 0.055f
+        val on = (f * dots).roundToInt()
+        for (i in 0 until dots) {
+            val a = -Math.PI / 2 + 2 * Math.PI * i / dots
+            drawCircle(
+                if (i < on) lit else off,
+                if (i < on) dot * 1.25f else dot,
+                Offset(center.x + (r * Math.cos(a)).toFloat(), center.y + (r * Math.sin(a)).toFloat()),
+            )
+        }
     }
 }
