@@ -37,8 +37,9 @@ Ledger is an offline money manager for Android. It reads bKash, EBL, DBBL/Rocket
 - **Statement check:**
   - upload a bKash, EBL or DBBL statement as a PDF (password-protected supported) or CSV; the bank is detected from the header
   - rows are matched by TrxID first, then by amount and date; results are saved per month, so a six-month bKash statement fills every month
-  - transactions bKash never sent an SMS for can be added with one tap, keeping the statement's date, time, fee and TrxID; if the SMS arrives later, it updates that entry instead of duplicating it
-  - a reminder on the 10th of every month
+  - transactions bKash never sent an SMS for are added automatically, keeping the statement's date, time, fee and TrxID; rows that look like an existing entry are held for review; if the SMS arrives later, it updates that entry instead of duplicating it
+  - a reminder on the 3rd of every month to upload last month's statements
+- **Monthly summary:** when a month ends, a notification sums it up; tap it, the This month widget or the Stats spending card to open the month with a dot-matrix pie of spending by category, money in, saved, per-day average, DPS, loans, fees, biggest expense and spending by account.
 - **Export:** CSV export of all entries.
 
 ## Privacy

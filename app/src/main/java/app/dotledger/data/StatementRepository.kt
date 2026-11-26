@@ -87,6 +87,7 @@ class StatementRepository(
      */
     suspend fun reconcile(account: Account, statement: Statement): Recon {
         var matched = 0
+        val perMonth = mutableListOf<Triple<YearMonth, List<StmtRow>, Recon>>()
         val missing = mutableListOf<StmtRow>()
         val extra = mutableListOf<AppTx>()
         for (month in statement.months) {
@@ -99,26 +100,48 @@ class StatementRepository(
                     AppTx(it.id, Util.dateOf(it.timestamp), signed, it.fee, it.trxId)
                 }
             val r = Reconciler.reconcile(rows, recorded)
-            dao.upsertStatement(
-                StatementEntity(
-                    account = account.name, month = month.toString(), rows = rows.size, matched = r.matched,
-                    missing = r.missing.size, extra = r.extra.size, closing = rows.lastOrNull { it.balance != null }?.balance,
-                    importedAt = System.currentTimeMillis(),
-                ),
-            )
+            perMonth += Triple(month, rows, r)
             matched += r.matched
             missing += r.missing
             extra += r.extra.filter { e -> extra.none { it.id == e.id } }
         }
+        // Fill in what the SMS missed. Rows that sit next to a recorded entry of a similar amount
+        // (a fee split differently, a typo) are left for the user to review instead.
+        val (clear, review) = missing.partition { row -> extra.none { looksLike(it, row) } }
+        if (clear.isNotEmpty()) insertRows(account, clear)
+        for ((month, rows, r) in perMonth) {
+            val left = review.count { YearMonth.from(it.date) == month }
+            dao.upsertStatement(
+                StatementEntity(
+                    account = account.name, month = month.toString(), rows = rows.size,
+                    matched = r.matched + (r.missing.size - left), missing = left, extra = r.extra.size,
+                    closing = rows.lastOrNull { it.balance != null }?.balance, importedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+
         // Stamped at the start of the statement's last day: any SMS from that day on is newer and wins.
         val last = statement.rows.maxOf { it.date }
         statement.closing?.let { ledger.addBalance(account, it, Util.startOf(last), "stmt:${account.name}:${YearMonth.from(last)}") }
         ledger.rebuild()
-        return Recon(matched, missing, extra)
+        return Recon(matched + clear.size, review, extra, added = clear.size)
     }
 
-    /** Adds statement rows no SMS recorded, with the statement's own date, time, fee and TrxID. */
+    private fun looksLike(t: AppTx, r: StmtRow): Boolean {
+        val sameSide = (t.amount < 0) == (r.amount < 0)
+        val days = abs(t.date.toEpochDay() - r.date.toEpochDay())
+        val close = abs(abs(t.amount) - abs(r.amount)) <= maxOf(abs(r.amount) / 20, 1_000L)
+        return sameSide && days <= 1 && close
+    }
+
+    /** Adds rows the user chose from the review list. */
     suspend fun addMissing(account: Account, rows: List<StmtRow>) {
+        insertRows(account, rows)
+        ledger.rebuild()
+    }
+
+    /** Inserts statement rows no SMS recorded, with the statement's own date, time, fee and TrxID. */
+    private suspend fun insertRows(account: Account, rows: List<StmtRow>) {
         val rules = dao.rules().associate { it.keyword to it.category }
         for (r in rows) {
             val direction = if (r.amount < 0) Direction.OUT else Direction.IN
@@ -136,23 +159,41 @@ class StatementRepository(
                 ),
             )
         }
-        ledger.rebuild()
     }
 
-    /** From the 10th, once a month: remind to cross-check last month's statements. */
+    /**
+     * Once a month ends: notify with last month's summary (spent, top category, net). Tapping it
+     * opens that month's detail.
+     */
+    suspend fun sendMonthlySummary(today: LocalDate = LocalDate.now()) {
+        val last = YearMonth.from(today).minusMonths(1)
+        if (prefs.lastSummaryFor == last.toString()) return
+        val report = MonthReports.build(dao.allTxns(), last)
+        prefs.lastSummaryFor = last.toString()
+        if (report.entries == 0) return
+        val name = last.month.name.lowercase().replaceFirstChar { it.uppercase() }
+        val top = report.slices.firstOrNull()?.let {
+            " · top ${it.category} ${(it.amount * 100 / report.spent.coerceAtLeast(1))}%"
+        }.orEmpty()
+        val net = (if (report.net >= 0) "saved ৳" else "over by ৳") + Util.money(kotlin.math.abs(report.net))
+        Notifier.summary(context, last, "$name summary · spent ৳${Util.money(report.spent)}", "${report.entries} entries$top · $net")
+    }
+
+    /** From the 3rd, once a month: remind to upload last month's statements. */
     fun sendMonthlyReminder(today: LocalDate = LocalDate.now()) {
         val thisMonth = YearMonth.from(today).toString()
         if (today.dayOfMonth < REMINDER_DAY || prefs.lastStatementReminder == thisMonth) return
         val last = YearMonth.from(today).minusMonths(1)
+        val name = last.month.name.lowercase().replaceFirstChar { it.uppercase() }
         Notifier.statement(
-            context, "Statement check · ${last.month.name.take(3)}",
-            "Download last month's bKash, EBL and DBBL statements and upload them in Stats to cross-check.",
+            context, "Upload your $name statements",
+            "Add the bKash, EBL and DBBL statements for $name in Stats. Ledger fills in anything the SMS missed.",
         )
         prefs.lastStatementReminder = thisMonth
     }
 
     private companion object {
-        const val REMINDER_DAY = 10
+        const val REMINDER_DAY = 3
         const val NOON_MS = 12 * 60 * 60 * 1000L
         val TRX_TEXT = Regex("(?i)trx\\s*id\\s*[:#]?\\s*[A-Z0-9]+")
     }

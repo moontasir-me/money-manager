@@ -57,7 +57,9 @@ fun HomeScreen(
     onOpenTxn: (TxnEntity) -> Unit,
     onViewAll: () -> Unit,
     onOpenDue: (DueEntity?) -> Unit,
+    onOpenMonth: (YearMonth) -> Unit,
 ) {
+    val name by vm.prefs.userName.collectAsStateWithLifecycle()
     val dues by vm.dues.collectAsStateWithLifecycle()
     val limits by vm.lowLimits.collectAsStateWithLifecycle()
     val txns by vm.txns.collectAsStateWithLifecycle()
@@ -76,7 +78,7 @@ fun HomeScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Header("LEDGER", Fmt.today()) }
+        item { Greeting(name) }
 
         if (!vm.smsGranted) item {
             Row(
@@ -96,8 +98,8 @@ fun HomeScreen(
                 HorizontalPager(pager, Modifier.fillMaxWidth().height(232.dp), pageSpacing = 12.dp) { page ->
                     Box(Modifier.fillMaxSize().stackEffect(pager, page)) {
                         when (page) {
-                            0 -> BalanceWidget(total, summary)
-                            1 -> MonthWidget(month, summary)
+                            0 -> BalanceWidget(total, summary, name)
+                            1 -> MonthWidget(month, summary) { onOpenMonth(month) }
                             2 -> DueWidget(nextDue, today) { onOpenDue(nextDue) }
                             else -> PhoneWidget(accounts[Account.PHONE], phoneUsed, vm.phoneMsg, onCheckPhone)
                         }
@@ -193,10 +195,10 @@ private fun Widget(bg: Color, onClick: (() -> Unit)? = null, content: @Composabl
 }
 
 @Composable
-private fun BalanceWidget(total: Long, summary: Summary) {
+private fun BalanceWidget(total: Long, summary: Summary, name: String) {
     val c = N.c
     Widget(c.ink) {
-        Caption("Balance", Modifier.align(Alignment.TopStart), color = c.inkDim, size = 14.sp)
+        Caption(if (name.isBlank()) "Balance" else "$name's balance", Modifier.align(Alignment.TopStart), color = c.inkDim, size = 14.sp)
         Text("৳", Modifier.align(Alignment.TopEnd), color = c.red, fontSize = 22.sp)
         Column(Modifier.align(Alignment.BottomStart)) {
             AmountDots(total, pitch = 7.dp, prefix = "", color = c.onInk, fracColor = c.inkDim)
@@ -215,10 +217,10 @@ private fun BalanceWidget(total: Long, summary: Summary) {
 }
 
 @Composable
-private fun MonthWidget(month: YearMonth, summary: Summary) {
+private fun MonthWidget(month: YearMonth, summary: Summary, onOpen: () -> Unit) {
     val c = N.c
     val f = if (summary.income > 0) summary.spent.toFloat() / summary.income else 0f
-    Widget(c.surface) {
+    Widget(c.surface, onClick = onOpen) {
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
                 SpendRing(f, Modifier.fillMaxSize())
@@ -348,6 +350,30 @@ private fun DueRow(d: DueEntity, today: Long, onClick: () -> Unit) {
                 },
                 color = if (hot) c.red else c.dim, size = 11.sp,
             )
+        }
+    }
+}
+
+/** "Good evening, Tanim" over the dot-matrix wordmark, with today's date. */
+@Composable
+private fun Greeting(name: String) {
+    val hour = java.time.LocalTime.now().hour
+    val part = when (hour) {
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        in 17..21 -> "Good evening"
+        else -> "Good night"
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Caption(if (name.isBlank()) part else "$part, $name", Modifier.weight(1f), color = N.c.text, size = 17.sp)
+            Caption(Fmt.today())
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RedDot(size = 10.dp)
+            Spacer(Modifier.width(12.dp))
+            DotText("LEDGER", pitch = 3.6.dp)
         }
     }
 }

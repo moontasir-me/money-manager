@@ -97,6 +97,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
             if (smsGranted && !importing) runCatching { ledger.syncRecent(getApplication<Application>().contentResolver) }
             lastSync = prefs.lastSyncAt
             runCatching { duesRepo.sendDueReminders() }
+            runCatching { statementRepo.sendMonthlySummary() }
             runCatching { statementRepo.sendMonthlyReminder() }
         }
         if (phoneGranted) {

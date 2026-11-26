@@ -53,6 +53,19 @@ class Prefs(context: Context) {
     fun lowLimit(a: Account): Long = sp.getLong("low_${a.name}", DEFAULT_LOW[a] ?: 0L)
     fun setLowLimit(a: Account, paisa: Long) = sp.edit().putLong("low_${a.name}", paisa).apply()
 
+    /** First name used to greet the user; stays on the device. */
+    private val _userName = MutableStateFlow(sp.getString("user_name", "Tanim") ?: "Tanim")
+    val userName: StateFlow<String> = _userName
+    fun setUserName(v: String) {
+        sp.edit().putString("user_name", v.trim()).apply()
+        _userName.value = v.trim()
+    }
+
+    /** "2026-11" when the summary for that month was announced. */
+    var lastSummaryFor: String
+        get() = sp.getString("summary_for", "") ?: ""
+        set(v) = sp.edit().putString("summary_for", v).apply()
+
     /** When the inbox was last checked for SMS the live receiver may have missed (0 = never). */
     var lastSyncAt: Long
         get() = sp.getLong("last_sync", 0L)
