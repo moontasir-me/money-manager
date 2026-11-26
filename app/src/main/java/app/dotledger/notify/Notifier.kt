@@ -79,6 +79,9 @@ object Notifier {
 class DueWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val container = applicationContext.container
+        val canReadSms = ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.READ_SMS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (canReadSms) runCatching { container.ledger.syncRecent(applicationContext.contentResolver) }
         container.dues.sendDueReminders()
         container.statements.sendMonthlyReminder()
         DuesWidget.refresh(applicationContext)

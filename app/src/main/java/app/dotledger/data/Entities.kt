@@ -42,6 +42,8 @@ data class TxnEntity(
     val deleted: Boolean = false,
     /** Set when the user picks a category; rebuilds never overwrite it. */
     @ColumnInfo(defaultValue = "0") val categoryLocked: Boolean = false,
+    /** When the phone received the SMS ([timestamp] is when the transaction happened); 0 if unknown. */
+    @ColumnInfo(defaultValue = "0") val receivedAt: Long = 0,
 )
 
 @Entity(tableName = "balances", indices = [Index(value = ["dedupeKey"], unique = true), Index("account")])

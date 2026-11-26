@@ -17,6 +17,8 @@ Ledger is an offline money manager for Android. It reads bKash, EBL, DBBL/Rocket
   - debits, credits, fees, balances and TrxIDs from bKash, EBL, DBBL/Rocket and operators
   - Bangla Teletalk call charges
   - past messages can be imported from the inbox
+- **Accurate timing:** entries use the transaction time written in the SMS (bKash, EBL, DBBL), and the time the phone received it is kept too. SMS that arrive late or out of order don't make an older balance look newer.
+- **Auto-sync:** the recent inbox is re-checked when the app opens and twice a day, so SMS missed by the live receiver (for example, blocked by a battery saver) are still recorded.
 - **OTP-safe:** OTP and verification messages are dropped before anything is stored.
 - **Balances:** per-account balance from the latest SMS, phone balance over USSD, and a low-balance alert per account.
 - **Loans and DPS:**

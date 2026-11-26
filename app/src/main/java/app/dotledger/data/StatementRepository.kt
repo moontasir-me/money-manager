@@ -99,8 +99,8 @@ class StatementRepository(
                 importedAt = System.currentTimeMillis(),
             ),
         )
-        // Stamped at the end of the statement's last day, so any newer SMS balance still wins.
-        statement.closing?.let { ledger.addBalance(account, it, Util.startOf(to.plusDays(1)) - 1, "stmt:${account.name}:$month") }
+        // Stamped at the start of the statement's last day: any SMS from that day on is newer and wins.
+        statement.closing?.let { ledger.addBalance(account, it, Util.startOf(to), "stmt:${account.name}:$month") }
         ledger.rebuild()
         return result
     }
