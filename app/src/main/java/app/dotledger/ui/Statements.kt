@@ -150,7 +150,8 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
     Spacer(Modifier.height(18.dp))
     Row {
         Stat("MATCHED", r.matched.toString(), c.text, Modifier.weight(1f))
-        Stat("MISSING", r.missing.size.toString(), if (r.missing.isEmpty()) c.text else c.red, Modifier.weight(1f))
+        Stat("ADDED", r.added.toString(), c.text, Modifier.weight(1f))
+        Stat("REVIEW", r.missing.size.toString(), if (r.missing.isEmpty()) c.text else c.red, Modifier.weight(1f))
         Stat("EXTRA", r.extra.size.toString(), if (r.extra.isEmpty()) c.text else c.red, Modifier.weight(1f))
     }
     Spacer(Modifier.height(18.dp))
@@ -173,10 +174,14 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
         Caption("Balance updated from statement", size = 12.sp)
     }
 
+    if (r.added > 0) {
+        Spacer(Modifier.height(14.dp))
+        Caption("Added ${r.added} missing ${if (r.added == 1) "entry" else "entries"} from the statement", size = 13.sp)
+    }
     if (r.missing.isNotEmpty()) {
         Spacer(Modifier.height(22.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Caption("Not in app · ${r.missing.size}", color = c.red)
+            Caption("Check before adding · ${r.missing.size}", color = c.red)
             Spacer(Modifier.weight(1f))
             Pill("Add all", true, { vm.addMissing(s.account, r.missing) })
         }
