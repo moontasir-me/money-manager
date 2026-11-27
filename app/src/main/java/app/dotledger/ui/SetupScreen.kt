@@ -65,6 +65,7 @@ fun SetupScreen(
     val limits by vm.lowLimits.collectAsStateWithLifecycle()
     val unmatched by vm.unmatched.collectAsStateWithLifecycle()
     val theme by vm.prefs.theme.collectAsState()
+    val name by vm.prefs.userName.collectAsStateWithLifecycle()
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmErase by remember { mutableStateOf(false) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -99,6 +100,15 @@ fun SetupScreen(
                         }
                     }
                 }
+            }
+        }
+
+        item {
+            Group {
+                Expandable(
+                    DotIcons.USER, name.ifBlank { "Your name" }, "Used for the greeting · stays on this phone",
+                    open == "profile", { toggle("profile") },
+                ) { NameEditor(vm, name) }
             }
         }
 
@@ -274,6 +284,19 @@ private fun Segmented(options: List<String>, selected: String, onSelect: (String
 }
 
 // ---------------- editors ----------------
+
+@Composable
+private fun NameEditor(vm: MainVm, saved: String) {
+    var value by remember { mutableStateOf(saved) }
+    NField(
+        value,
+        { s ->
+            value = s.take(24)
+            vm.prefs.setUserName(value)
+        },
+        "First name", Modifier.fillMaxWidth(), size = 15.sp,
+    )
+}
 
 @Composable
 private fun LimitsEditor(vm: MainVm, limits: Map<Account, Long>) {
