@@ -171,6 +171,8 @@ class AuditInstrumentation:Instrumentation() {
         val main=targetContext.container
         main.ledger.eraseAll();main.prefs.rebuiltFor=8
         shell("appops set --uid ${targetContext.packageName} POST_NOTIFICATION ignore")
+        // CI emulators may start with the screen off or locked; UI checks need it awake.
+        shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");shell("svc power stayon true")
         val fixture=bkashPdfFixture()
         // A look-alike entry (৳99 against the statement's ৳100 on 1 Nov) keeps that one row for review.
         main.dao.insertTxn(TxnEntity(account="BKASH",direction="OUT",amount=9900,category="Food",
