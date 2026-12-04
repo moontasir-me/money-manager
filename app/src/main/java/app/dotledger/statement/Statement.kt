@@ -47,6 +47,8 @@ object StatementParser {
     private val TIME = Regex("(?i)^\\s*(\\d{1,2}):(\\d{2})(?::(\\d{2}))?\\s*([AP]M)?\\b")
     /** DBBL's BRN column ("100 BKASH ADDMONEY …"). */
     private val BRANCH_CODE = Regex("^\\d{1,4}\\s+")
+    /** Text printed after the last row (DBBL's legend and disclaimer). */
+    private val FOOTER = Regex("(?i)end\\s+of\\s+statement|uncollected\\s+funds|please\\s+note\\s+that\\s+any\\s+discrepancy")
     private val TRX = Regex("(?i)\\btrx\\s*id\\s*[:#]?\\s*([A-Z0-9]{8,})")
 
     private val OPENING = Regex("(?i)\\bopening\\b|balance\\s+b/?f|brought\\s+forward|previous\\s+balance")
@@ -160,6 +162,7 @@ object StatementParser {
         val raws = mutableListOf<Raw>()
         // A dated line whose amounts are on the next line (wrapped rows).
         var pending: Pair<LocalDate, String>? = null
+        var ended = false
 
         for (rawLine in text.lines()) {
             val line = clean(rawLine).trim()
@@ -183,10 +186,16 @@ object StatementParser {
             val found = findDate(line)
             // Real rows start with their date; header lines merely mention one ("Period From : 01-JAN-26").
             val startsWithDate = found != null && found.range.first <= 2
-            if (!startsWithDate && IGNORE.containsMatchIn(line)) {
-                pending = null
+            if (startsWithDate) ended = false
+            if (!startsWithDate && FOOTER.containsMatchIn(line)) { ended = true; pending = null; continue }
+            if (!startsWithDate && ended) continue
+            // A long number inside a row (terminal or deposit ID) belongs to its description.
+            if (!startsWithDate && pending != null && Regex("^\\d{5,}$").matches(line)) {
+                pending = pending.first to (pending.second + " " + line)
                 continue
             }
+            // Page furniture is skipped without dropping a row whose amounts are still to come.
+            if (!startsWithDate && IGNORE.containsMatchIn(line)) continue
 
             if (found == null || !startsWithDate) {
                 // bKash prints the time under the date; the line may carry more description after it.
@@ -239,6 +248,8 @@ object StatementParser {
                 }
                 hasFeeColumn && cells.size == 2 -> { fee = abs(cells[1]); abs(cells[0]) }
                 positives.size == 1 -> positives.single()
+                // A lone negative amount is a reversal (DBBL "-1.00"), not a fee.
+                positives.isEmpty() && !hasFeeColumn && fee > 0 -> { val v = fee; fee = 0; v }
                 positives.isEmpty() -> continue
                 else -> { uncertain = true; positives.first() }
             }

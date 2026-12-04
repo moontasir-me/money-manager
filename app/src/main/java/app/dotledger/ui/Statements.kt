@@ -56,7 +56,7 @@ fun StatementsCard(month: YearMonth, saved: List<StatementEntity>, onUpload: () 
         Row(verticalAlignment = Alignment.CenterVertically) {
             DotIcon(DotIcons.LOG, 14.dp, c.red)
             Spacer(Modifier.width(10.dp))
-            Caption("Statement · ${Fmt.monthLabel(month)}", color = c.text)
+            Caption("Statements", color = c.text)
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier.size(36.dp).clip(CircleShape).background(app.dotledger.ui.theme.NothingRed).tap(onUpload),
@@ -66,14 +66,23 @@ fun StatementsCard(month: YearMonth, saved: List<StatementEntity>, onUpload: () 
         Spacer(Modifier.height(16.dp))
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(Account.BKASH, Account.EBL, Account.DBBL).forEach { a ->
-                val s = saved.firstOrNull { it.account == a.name && it.month == month.toString() }
+                // The selected month if a statement covers it, otherwise the latest one before it:
+                // statements arrive after their month ends, so early in a month this is last month's.
+                val s = saved.filter { it.account == a.name && it.month <= month.toString() }.maxByOrNull { it.month }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Caption(a.label, Modifier.width(80.dp), color = c.text)
                     Spacer(Modifier.weight(1f))
+                    if (s != null && s.month != month.toString()) {
+                        Caption(Fmt.monthLabel(YearMonth.parse(s.month)).substringBefore(' '), size = 12.sp)
+                        Spacer(Modifier.width(10.dp))
+                    }
                     when {
                         s == null -> Caption("—")
                         s.missing == 0 && s.extra == 0 -> { DotText("OK", pitch = 2.dp, color = c.text) }
-                        else -> Caption("${s.missing} MISSING · ${s.extra} EXTRA", color = c.red, size = 12.sp)
+                        else -> Caption(listOfNotNull(
+                            s.missing.takeIf { it > 0 }?.let { "$it to review" },
+                            s.extra.takeIf { it > 0 }?.let { "$it not in statement" },
+                        ).joinToString(" · "), color = c.red, size = 12.sp)
                     }
                 }
             }
@@ -84,9 +93,16 @@ fun StatementsCard(month: YearMonth, saved: List<StatementEntity>, onUpload: () 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatementSheet(vm: MainVm) {
+    val s = vm.stmt ?: return
+    // A sheet keeps the height it opened with ("Reading…"), so the result gets a sheet of its own.
+    androidx.compose.runtime.key(s is MainVm.Stmt.Result) { StatementSheetContent(vm, s) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StatementSheetContent(vm: MainVm, s: MainVm.Stmt) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val c = N.c
-    val s = vm.stmt ?: return
     ModalBottomSheet(onDismissRequest = { vm.closeStatement() }, sheetState = state, containerColor = c.surface) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().imePadding(),
