@@ -122,6 +122,11 @@ class AuditInstrumentation:Instrumentation() {
         } finally{doc.close()}
         return file
     }
+    /** Notifications post asynchronously; waits until one with [id] is showing. */
+    private suspend fun posted(manager:NotificationManager,id:Int):android.service.notification.StatusBarNotification {
+        awaitUi("notification $id did not post"){manager.activeNotifications.any{it.id==id}}
+        return manager.activeNotifications.first{it.id==id}
+    }
     private suspend fun awaitUi(message:String,condition:suspend()->Boolean) {
         val until=android.os.SystemClock.uptimeMillis()+20000
         while(android.os.SystemClock.uptimeMillis()<until){if(condition())return;delay(50)}
@@ -300,8 +305,8 @@ class AuditInstrumentation:Instrumentation() {
                 shell("appops set --uid ${targetContext.packageName} POST_NOTIFICATION allow")
                 ledger.checkAlerts();verify(prefs.lowNotified(Account.BKASH),"low alert delivered after notifications enabled")
                 val manager=targetContext.getSystemService(NotificationManager::class.java)
-                verify(manager.activeNotifications.first{it.id==500000}.notification.color==0xFFD71921.toInt(),"low-balance notification uses urgent red")
-                val before=manager.activeNotifications.firstOrNull{it.id==500000}?.postTime
+                verify(posted(manager,500000).notification.color==0xFFD71921.toInt(),"low-balance notification uses urgent red")
+                val before=posted(manager,500000).postTime
                 ledger.checkAlerts();verify(manager.activeNotifications.firstOrNull{it.id==500000}?.postTime==before,"same low balance does not spam")
                 ledger.setBalance(Account.BKASH,10000000);ledger.checkAlerts()
                 verify(!prefs.lowNotified(Account.BKASH),"balance recovery re-arms the limit alert")
@@ -320,7 +325,7 @@ class AuditInstrumentation:Instrumentation() {
             dues.sendDueReminders()
             awaitUi("loan notifications did not post"){visible(loanId)&&visible(otherId)}
             verify(visible(loanId)&&visible(otherId),"both loan reminders are posted")
-            verify(manager.activeNotifications.first{it.id==(10000+loanId).toInt()}.notification.color==0xFFD71921.toInt(),"due-today notification uses urgent red")
+            verify(posted(manager,(10000+loanId).toInt()).notification.color==0xFFD71921.toInt(),"due-today notification uses urgent red")
             val repayment="Your Digital Loan Repayment of Tk 500.25 is successful. Balance Tk 90.14. TrxID CANCELLOAN1"
             verify(ledger.ingest("bKash",repayment,now+3000,live=true)==Outcome.ADDED,"repayment SMS is recorded automatically")
             verify(!dao.allLoans().first{it.id==loanId}.active,"repayment closes the loan")
@@ -339,16 +344,18 @@ class AuditInstrumentation:Instrumentation() {
             dao.insertTxn(TxnEntity(account="BKASH",direction="OUT",amount=262580,category=Categories.LOAN_REPAY,
                 timestamp=now+5000,source="STATEMENT",dedupeKey="historical-loan-payoff"))
             app.dotledger.notify.Notifier.reminder(ctx,otherId,"Loan reminder","Payment due")
+            awaitUi("loan reminder did not post"){visible(otherId)}
             dues.rebuild(dao.allTxns())
-            verify(!dao.allLoans().first{it.id==otherId}.active && !visible(otherId),"historical full repayment clears its reminder")
+            verify(!dao.allLoans().first{it.id==otherId}.active,"historical full repayment closes the loan")
+            awaitUi("historical full repayment clears its reminder"){!visible(otherId)}
             dues.sendDueReminders()
             verify(!visible(loanId)&&!visible(otherId),"paid loan reminders stay cleared on later worker runs")
             val soonId=dao.insertDue(DueEntity(kind="CUSTOM",title="Upcoming color check",amount=10000,
                 firstDue=today+1,nextDue=today+1,createdAt=now,dedupeKey="notice-color-upcoming"))
             dues.sendDueReminders()
-            verify(manager.activeNotifications.first{it.id==(10000+soonId).toInt()}.notification.color==0xFFB77C20.toInt(),"approaching due uses amber notification")
+            verify(posted(manager,(10000+soonId).toInt()).notification.color==0xFFB77C20.toInt(),"approaching due uses amber notification")
             app.dotledger.notify.Notifier.dps(ctx,"COLORCHECK","Installment recorded","Payment confirmed")
-            verify(manager.activeNotifications.first{it.id==400000+("COLORCHECK".hashCode() and 0xFFFF)}.notification.color==0xFF28705C.toInt(),"confirmed installment uses green notification")
+            verify(posted(manager,400000+("COLORCHECK".hashCode() and 0xFFFF)).notification.color==0xFF28705C.toInt(),"confirmed installment uses green notification")
             if(android.os.Build.VERSION.SDK_INT>=29) {
                 // A refresh must not report success or advance its checkpoint if the inbox cannot be read.
                 fun inbox(available:Boolean):ContentResolver = ContentResolver.wrap(object:ContentProvider() {
