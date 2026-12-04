@@ -4,7 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -72,7 +76,6 @@ object DotFont {
 
 /** 7x7 dot icons. */
 object DotIcons {
-    val USER = arrayOf("..###..", ".#####.", ".#####.", "..###..", ".......", ".#####.", "#######")
     val HOME = arrayOf("...#...", "..###..", ".#####.", "#######", ".#...#.", ".#...#.", ".#####.")
     val LOG = arrayOf(".......", "##.####", ".......", "##.####", ".......", "##.####", ".......")
     val STATS = arrayOf("......#", "......#", "...#..#", "...#..#", "#..#..#", "#..#..#", "#..#..#")
@@ -90,7 +93,7 @@ object DotIcons {
     val THEME = arrayOf("..###..", ".###.#.", "####..#", "####..#", "####..#", ".###.#.", "..###..")
     val DATA = arrayOf(".#####.", "#.....#", ".#####.", "#.....#", ".#####.", "#.....#", ".#####.")
     val ALERT = arrayOf("...#...", "..#.#..", "..#.#..", ".#.#.#.", ".#...#.", "#..#..#", "#######")
-    val SEARCH = arrayOf(".###...", "#...#..", "#...#..", "#...#..", ".###...", "....#..", ".....##")
+    val REFRESH = arrayOf("..####.", ".#....#", "#....##", "#...###", "#......", ".#.....", "..####.")
 }
 
 /** A 7x7 dot icon; [size] is the full icon size. */
@@ -120,12 +123,23 @@ fun DotText(
     offColor: Color? = null,
     fill: Float = 0.72f,
 ) {
+    val scaledPitch = pitch * androidx.compose.ui.platform.LocalDensity.current.fontScale
+    val actualFont = app.dotledger.ui.theme.NothingFonts.dot
+    if (actualFont != null) {
+        var fontSize by androidx.compose.runtime.remember(text,pitch) { androidx.compose.runtime.mutableFloatStateOf(pitch.value * 9f) }
+        androidx.compose.material3.Text(text.uppercase(java.util.Locale.ROOT),modifier,
+            color=color,fontFamily=actualFont,fontWeight=androidx.compose.ui.text.font.FontWeight.Normal,
+            fontSize=androidx.compose.ui.unit.TextUnit(fontSize,androidx.compose.ui.unit.TextUnitType.Sp),
+            maxLines=1,softWrap=false,letterSpacing=androidx.compose.ui.unit.TextUnit(0f,androidx.compose.ui.unit.TextUnitType.Sp),
+            onTextLayout={if(it.didOverflowWidth && fontSize>8f)fontSize=(fontSize*.94f).coerceAtLeast(8f)})
+        return
+    }
     val glyphs = remember(text) { text.map { DotFont.glyph(it) } }
     val cols = remember(glyphs) { glyphs.sumOf { it[0].length } + (glyphs.size - 1).coerceAtLeast(0) }
     if (cols == 0) return
-    BoxWithConstraints(modifier) {
-        val fit = if (constraints.hasBoundedWidth) maxWidth / cols else pitch
-        val p = if (fit < pitch) fit else pitch
+    BoxWithConstraints(modifier.semantics { contentDescription = text }) {
+        val fit = if (constraints.hasBoundedWidth) maxWidth / cols else scaledPitch
+        val p = if (fit < scaledPitch) fit else scaledPitch
         Canvas(Modifier.size(p * cols, p * 7)) {
             val px = p.toPx()
             val r = px * fill / 2f

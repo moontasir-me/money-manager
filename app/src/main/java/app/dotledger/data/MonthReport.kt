@@ -45,9 +45,9 @@ object MonthReports {
     fun build(all: List<TxnEntity>, month: YearMonth, zone: ZoneId = ZoneId.systemDefault()): MonthReport {
         fun monthOf(t: TxnEntity) = YearMonth.from(Instant.ofEpochMilli(t.timestamp).atZone(zone))
         val inMonth = all.filter { monthOf(it) == month }
-        val counted = inMonth.filter { it.counted() }
+        val counted = Accounting.projected(inMonth)
         val outs = counted.filter { it.isOut() }
-        val previous = all.filter { monthOf(it) == month.minusMonths(1) && it.counted() && it.isOut() }
+        val previous = Accounting.projected(all.filter { monthOf(it) == month.minusMonths(1) }).filter { it.isOut() }
 
         val daily = LongArray(month.lengthOfMonth())
         outs.forEach { daily[Instant.ofEpochMilli(it.timestamp).atZone(zone).dayOfMonth - 1] += it.total() }
@@ -64,10 +64,10 @@ object MonthReports {
                 .sortedByDescending { it.second },
             dps = inMonth.filter { it.isOut() && it.category == Categories.DPS }.sumOf { it.amount },
             loanRepaid = inMonth.filter { it.isOut() && it.category == Categories.LOAN_REPAY }.sumOf { it.amount },
-            fees = outs.sumOf { it.fee },
+            fees = inMonth.filter { !it.deleted && it.account != Account.PHONE.name }.sumOf { it.fee },
             biggest = outs.maxByOrNull { it.total() },
             previousSpent = previous.sumOf { it.total() },
-            entries = counted.size,
+            entries = inMonth.count { Accounting.projected(listOf(it)).isNotEmpty() },
             daily = daily,
         )
     }

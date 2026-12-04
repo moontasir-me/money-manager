@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface LedgerDao {
-    @Query("SELECT * FROM txns WHERE deleted = 0 ORDER BY timestamp DESC, id DESC")
+    @Query("SELECT id,account,direction,amount,fee,balanceAfter,counterparty,trxId,category,note,timestamp,source,sender,NULL AS body,dedupeKey,deleted,categoryLocked,receivedAt FROM txns WHERE deleted = 0 ORDER BY timestamp DESC, id DESC")
     fun observeTxns(): Flow<List<TxnEntity>>
 
     @Query("SELECT * FROM txns WHERE deleted = 0 ORDER BY timestamp ASC, id ASC")
@@ -21,17 +21,42 @@ interface LedgerDao {
     @Update
     suspend fun updateTxn(t: TxnEntity)
 
-    @Query("SELECT * FROM txns WHERE deleted = 0 AND account = :account AND trxId = :trxId LIMIT 1")
+    @Query("SELECT * FROM txns WHERE account = :account AND trxId = :trxId COLLATE NOCASE LIMIT 1")
     suspend fun txnByTrxId(account: String, trxId: String): TxnEntity?
+
+    @Query("SELECT * FROM txns WHERE dedupeKey = :key LIMIT 1")
+    suspend fun txnByKey(key: String): TxnEntity?
+
+    @Query("SELECT * FROM txns WHERE deleted = 0 AND account = :account AND trxId COLLATE NOCASE IN (:references)")
+    suspend fun txnsByReferences(account:String,references:List<String>):List<TxnEntity>
+
+    @Query("SELECT * FROM txns WHERE id = :id LIMIT 1") suspend fun txnById(id: Long): TxnEntity?
+    @Query("SELECT * FROM txns ORDER BY timestamp,id") suspend fun includingDeleted(): List<TxnEntity>
+    @Query("SELECT * FROM txns WHERE (dedupeKey = :key OR dedupeKey LIKE :key || ':%') AND (CASE WHEN receivedAt > 0 THEN receivedAt ELSE timestamp END) BETWEEN :from AND :to LIMIT 1")
+    suspend fun nearMessage(key: String, from: Long, to: Long): TxnEntity?
 
     @Query("UPDATE txns SET deleted = 1 WHERE id = :id")
     suspend fun softDelete(id: Long)
 
-    @Query("UPDATE txns SET category = :category WHERE deleted = 0 AND lower(counterparty) = :cpLower")
+    @Query("UPDATE txns SET category = :category, categoryLocked = 1 WHERE deleted = 0 AND lower(counterparty) = :cpLower")
     suspend fun recategorize(cpLower: String, category: String)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertBalance(b: BalanceEntity): Long
+
+    @androidx.room.Upsert suspend fun upsertBalance(b: BalanceEntity)
+    @Query("SELECT * FROM balances WHERE dedupeKey = :key LIMIT 1") suspend fun balanceByKey(key: String): BalanceEntity?
+    @Query("SELECT * FROM balances ORDER BY timestamp,id") suspend fun allBalances(): List<BalanceEntity>
+    @Query("SELECT * FROM dues ORDER BY id") suspend fun allDues(): List<DueEntity>
+    @Query("SELECT * FROM statements ORDER BY month") suspend fun allStatements(): List<StatementEntity>
+    @Query("SELECT * FROM statement_lines ORDER BY day,id") suspend fun allLines(): List<StatementLineEntity>
+    @Query("SELECT * FROM statement_lines WHERE account = :account AND month = :month ORDER BY day,id") suspend fun lines(account: String, month: String): List<StatementLineEntity>
+    @Query("SELECT * FROM statement_lines WHERE account = :account AND trxId = :reference COLLATE NOCASE ORDER BY day,id") suspend fun linesByReference(account:String,reference:String):List<StatementLineEntity>
+    @Query("DELETE FROM statement_lines WHERE account = :account AND month = :month") suspend fun deleteLines(account: String, month: String)
+    @Insert suspend fun insertLines(lines: List<StatementLineEntity>)
+    @Query("DELETE FROM restore_journal") suspend fun clearRestoreJournal()
+    @Query("DELETE FROM statement_lines") suspend fun clearLines()
+    @Query("DELETE FROM balances WHERE txnId = :txnId") suspend fun deleteTxnBalances(txnId: Long)
 
     @Query(
         "SELECT * FROM balances b WHERE b.timestamp = " +
@@ -78,9 +103,6 @@ interface LedgerDao {
     @Query("SELECT * FROM dues WHERE active = 1 AND kind = 'LOAN' ORDER BY createdAt, id")
     suspend fun openLoans(): List<DueEntity>
 
-    @Query("SELECT * FROM dues WHERE dedupeKey = :key LIMIT 1")
-    suspend fun dueByKey(key: String): DueEntity?
-
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertDue(d: DueEntity): Long
 
@@ -117,6 +139,9 @@ interface LedgerDao {
 
     @Query("SELECT * FROM txns WHERE deleted = 0 AND account = :account AND timestamp BETWEEN :from AND :to")
     suspend fun txnsBetween(account: String, from: Long, to: Long): List<TxnEntity>
+
+    @Query("SELECT * FROM txns WHERE account = :account AND source = 'STATEMENT' AND timestamp BETWEEN :from AND :to")
+    suspend fun statementCandidates(account:String,from:Long,to:Long):List<TxnEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertStatement(s: StatementEntity)

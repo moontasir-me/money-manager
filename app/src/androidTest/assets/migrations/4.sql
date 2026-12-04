@@ -1,0 +1,15 @@
+CREATE TABLE `txns` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `account` TEXT NOT NULL, `direction` TEXT NOT NULL, `amount` INTEGER NOT NULL, `fee` INTEGER NOT NULL, `balanceAfter` INTEGER, `counterparty` TEXT, `trxId` TEXT, `category` TEXT NOT NULL, `note` TEXT, `timestamp` INTEGER NOT NULL, `source` TEXT NOT NULL, `sender` TEXT, `body` TEXT, `dedupeKey` TEXT NOT NULL, `deleted` INTEGER NOT NULL, `categoryLocked` INTEGER NOT NULL DEFAULT 0);
+CREATE UNIQUE INDEX IF NOT EXISTS `index_txns_dedupeKey` ON `txns` (`dedupeKey`);
+CREATE INDEX IF NOT EXISTS `index_txns_timestamp` ON `txns` (`timestamp`);
+CREATE TABLE `balances` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `account` TEXT NOT NULL, `amount` INTEGER NOT NULL, `timestamp` INTEGER NOT NULL, `dedupeKey` TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS `index_balances_dedupeKey` ON `balances` (`dedupeKey`);
+CREATE INDEX IF NOT EXISTS `index_balances_account` ON `balances` (`account`);
+CREATE TABLE `unmatched` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `account` TEXT NOT NULL, `sender` TEXT NOT NULL, `body` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `dedupeKey` TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS `index_unmatched_dedupeKey` ON `unmatched` (`dedupeKey`);
+CREATE TABLE `rules` (`keyword` TEXT PRIMARY KEY NOT NULL, `category` TEXT NOT NULL);
+CREATE TABLE `dues` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `kind` TEXT NOT NULL, `title` TEXT NOT NULL, `amount` INTEGER NOT NULL, `firstDue` INTEGER NOT NULL, `nextDue` INTEGER NOT NULL, `principal` INTEGER, `paid` INTEGER NOT NULL, `active` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `dedupeKey` TEXT NOT NULL, `lastNotified` TEXT, `userStopped` INTEGER NOT NULL DEFAULT 0, `everyDays` INTEGER NOT NULL DEFAULT 0);
+CREATE UNIQUE INDEX IF NOT EXISTS `index_dues_dedupeKey` ON `dues` (`dedupeKey`);
+CREATE TABLE `statements` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `account` TEXT NOT NULL, `month` TEXT NOT NULL, `rows` INTEGER NOT NULL, `matched` INTEGER NOT NULL, `missing` INTEGER NOT NULL, `extra` INTEGER NOT NULL, `closing` INTEGER, `importedAt` INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS `index_statements_account_month` ON `statements` (`account`, `month`);
+CREATE TABLE `dps_events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `provider` TEXT NOT NULL, `type` TEXT NOT NULL, `amount` INTEGER NOT NULL, `balance` INTEGER, `weekly` INTEGER, `accountTail` TEXT, `timestamp` INTEGER NOT NULL, `dedupeKey` TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS `index_dps_events_dedupeKey` ON `dps_events` (`dedupeKey`);

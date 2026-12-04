@@ -2,7 +2,6 @@ package app.dotledger.sms
 
 import app.dotledger.model.Account
 import app.dotledger.model.Direction
-import java.math.RoundingMode
 import java.time.LocalDate
 
 /** Special transaction kinds that also update loans / DPS. */
@@ -115,7 +114,9 @@ object SmsParser {
      * real transaction is still read.
      */
     fun isOtp(body: String): Boolean {
-        val kept = body.split(SENTENCE_SPLIT).filterNot { DISCLAIMER.containsMatchIn(it) }.joinToString(" ")
+        val normalized = app.dotledger.model.Money.normalizeDigits(body)
+        if (Regex("(?i)\\b(?:otp|code|pin)\\s*(?:is|:|-)?\\s*[0-9]{4,8}\\b|\\b[0-9]{4,8}\\s+(?:is\\s+your\\s+)?otp\\b").containsMatchIn(normalized)) return true
+        val kept = normalized.split(SENTENCE_SPLIT).filterNot { DISCLAIMER.containsMatchIn(it) }.joinToString(" ")
         return OTP_WORD.containsMatchIn(kept) || CODE_IS.containsMatchIn(kept)
     }
 
@@ -132,9 +133,14 @@ object SmsParser {
             for (key in senders[acc].orEmpty()) {
                 val k = norm(key)
                 if (k.isEmpty()) continue
-                if (s == k || (k.length >= 3 && s.startsWith(k))) return acc
-                // Number senders: "01841-016216" / "+88016216" end with the short code.
-                if (k.length >= 5 && k.all { it.isDigit() } && s.endsWith(k)) return acc
+                if (s == k) return acc
+                // Preserve separated labels such as "EBL ALERT", not arbitrary "EBLanything".
+                val raw = sender.trim().lowercase()
+                val alias = key.trim().lowercase()
+                if (k.length >= 3 && k.any { it.isLetter() } && raw.startsWith(alias) &&
+                    raw.getOrNull(alias.length)?.let { !it.isLetterOrDigit() } == true) return acc
+                // Explicit sender formats verified in the user's DBBL screenshots.
+                if (acc == Account.DBBL && k == "16216" && s in setOf("01841016216", "8801841016216", "88016216")) return acc
             }
         }
         return null
@@ -143,7 +149,7 @@ object SmsParser {
     // ---------- main entry ----------
     fun parse(sender: String, rawBody: String, senders: Map<Account, List<String>>): ParseResult {
         val account = accountFor(sender, senders) ?: return ParseResult.NotTracked
-        val body = rawBody.replace(Regex("\\s+"), " ").trim()
+        val body = app.dotledger.model.Money.normalizeDigits(rawBody).replace(Regex("\\s+"), " ").trim()
         if (body.isEmpty()) return ParseResult.Unmatched(account)
         if (isOtp(body)) return ParseResult.Otp
         return parseBody(account, body)
@@ -166,7 +172,13 @@ object SmsParser {
         else -> null
     }
 
+    private val NOT_COMPLETED = Regex("(?i)\\b(?:failed|unsuccessful|declined|pending|cancelled|canceled|rejected|not\\s+successful|could\\s+not|insufficient\\s+(?:funds|balance))\\b")
+
+    fun isNonCompleted(body: String): Boolean = NOT_COMPLETED.containsMatchIn(body)
+
     fun parseBody(account: Account, body: String): ParseResult {
+        // A balance in a failed/pending notice is not evidence that money moved.
+        if (isNonCompleted(body)) return ParseResult.Unmatched(account)
         LOAN_NOTICE.find(body)?.let { m ->
             val g = m.groupValues
             val principal = toPaisa(g[1])
@@ -196,7 +208,7 @@ object SmsParser {
 
     /** Reads a balance out of a USSD reply such as "Main Bal: Tk 23.45, valid till ...". */
     fun parseUssd(text: String): Long? {
-        val amounts = findAmounts(text.replace(Regex("\\s+"), " "))
+        val amounts = findAmounts(app.dotledger.model.Money.normalizeDigits(text).replace(Regex("\\s+"), " "))
         return (amounts.firstOrNull { it.kind == Kind.BALANCE } ?: amounts.firstOrNull())?.value
     }
 
@@ -215,9 +227,7 @@ object SmsParser {
         return found.sortedBy { it.start }.map { it.copy(kind = kindOf(body.substring(maxOf(0, it.start - 40), it.start))) }
     }
 
-    private fun toPaisa(s: String): Long? =
-        s.trimEnd(',').replace(",", "").toBigDecimalOrNull()
-            ?.movePointRight(2)?.setScale(0, RoundingMode.HALF_UP)?.toLong()
+    private fun toPaisa(s: String): Long? = app.dotledger.model.Money.paisa(s.trimEnd(','))
 
     private fun kindOf(window: String): Kind {
         val cands = listOfNotNull(

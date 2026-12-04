@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,9 +38,9 @@ fun StatsScreen(vm: MainVm, onOpenMonth: (YearMonth) -> Unit) {
     var monthStr by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val month = YearMonth.parse(monthStr)
 
-    val data = remember(txns, monthStr) {
+    val data = rememberCalculated(txns, monthStr) {
         val all = txns.filter { it.month() == month }
-        val inMonth = all.filter { it.counted() }
+        val inMonth = app.dotledger.data.Accounting.projected(all)
         val prev = summarize(txns.filter { it.month() == month.minusMonths(1) })
         val outs = inMonth.filter { it.isOut() }
         val ins = inMonth.filter { !it.isOut() }
@@ -54,13 +53,14 @@ fun StatsScreen(vm: MainVm, onOpenMonth: (YearMonth) -> Unit) {
             outByCat = outs.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.total() } }.entries.sortedByDescending { it.value }.map { it.key to it.value },
             inByCat = ins.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.total() } }.entries.sortedByDescending { it.value }.map { it.key to it.value },
             outByAcc = outs.groupBy { it.acc().label }.mapValues { e -> e.value.sumOf { it.total() } }.entries.sortedByDescending { it.value }.map { it.key to it.value },
-            fees = outs.sumOf { it.fee },
+            fees = all.filter { it.acc() != Account.PHONE }.sumOf { it.fee },
             dps = all.filter { it.category == Categories.DPS }.sumOf { it.amount },
             repaid = all.filter { it.category == Categories.LOAN_REPAY }.sumOf { it.amount },
             borrowed = all.filter { it.category == Categories.LOAN }.sumOf { it.amount },
             phoneUsed = all.filter { it.acc() == Account.PHONE && it.isOut() }.sumOf { it.amount },
         )
     }
+    if(data==null){ Empty("Calculating monthly totals…");return }
     val today = LocalDate.now()
     val highlight = if (YearMonth.from(today) == month) today.dayOfMonth - 1 else -1
 
@@ -68,18 +68,19 @@ fun StatsScreen(vm: MainVm, onOpenMonth: (YearMonth) -> Unit) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Header("STATS") }
+        item { Header("INSIGHTS") }
+        item { FlowMetrics(data.summary.income,data.summary.spent) }
         item { MonthsCard(txns, month) { monthStr = it.toString() } }
         item { MonthSwitcher(month) { monthStr = it.toString() } }
         item {
             NCard(Modifier.fillMaxWidth(), onClick = { onOpenMonth(month) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    DotIcon(DotIcons.OUT, 14.dp, N.c.red)
+                    Label("Spending", color = N.c.text, size = 10.sp)
                     Spacer(Modifier.weight(1f))
-                    Caption("Tap for monthly summary", size = 12.sp)
+                    Caption("Report ↗", size = 10.sp)
                 }
                 Spacer(Modifier.height(18.dp))
-                AmountDots(data.summary.spent, pitch = 6.dp, fracColor = N.c.red, prefixColor = N.c.red)
+                MoneyAmount(data.summary.spent, size = 36.sp, color=N.c.red)
                 Spacer(Modifier.height(12.dp))
                 val delta = if (data.prevSpent > 0) ((data.summary.spent - data.prevSpent) * 100 / data.prevSpent) else null
                 Caption(
@@ -94,9 +95,9 @@ fun StatsScreen(vm: MainVm, onOpenMonth: (YearMonth) -> Unit) {
             }
         }
         item { BalanceTrendCard(allBalances) }
-        item { Breakdown(DotIcons.OUT, data.outByCat, data.summary.spent) }
-        item { Breakdown(DotIcons.IN, data.inByCat, data.summary.income) }
-        item { Breakdown(DotIcons.HOME, data.outByAcc, data.summary.spent) }
+        item { Breakdown("Spending by category", data.outByCat, data.summary.spent) }
+        item { Breakdown("Income by category", data.inByCat, data.summary.income) }
+        item { Breakdown("Spending by account", data.outByAcc, data.summary.spent) }
         if (data.dps > 0 || data.repaid > 0 || data.borrowed > 0) item {
             NCard(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -149,9 +150,9 @@ private fun Line(label: String, value: Long) {
 }
 
 @Composable
-private fun Breakdown(icon: Array<String>, rows: List<Pair<String, Long>>, total: Long) {
+private fun Breakdown(title: String, rows: List<Pair<String, Long>>, total: Long) {
     NCard(Modifier.fillMaxWidth()) {
-        DotIcon(icon, 14.dp, N.c.red)
+        Body(title, size = 16.sp, weight = androidx.compose.ui.text.font.FontWeight.Medium)
         Spacer(Modifier.height(16.dp))
         if (rows.isEmpty() || total <= 0) {
             Caption("—", color = N.c.dim)

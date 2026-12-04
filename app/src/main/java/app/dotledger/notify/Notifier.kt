@@ -22,6 +22,10 @@ import app.dotledger.MainActivity
 import app.dotledger.R
 import java.util.concurrent.TimeUnit
 
+enum class NoticeTone(val color:Int) {
+    URGENT(0xFFD71921.toInt()), WARNING(0xFFB77C20.toInt()), SUCCESS(0xFF28705C.toInt()), NEUTRAL(0xFF6E6E6E.toInt())
+}
+
 object Notifier {
     private const val CH_DUES = "dues"
     private const val CH_ACTIVITY = "activity"
@@ -38,26 +42,44 @@ object Notifier {
         )
     }
 
-    fun allowed(ctx: Context) = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-        ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    private fun appOpAllowed(ctx:Context):Boolean {
+        if(Build.VERSION.SDK_INT<33) return true
+        val op=android.app.AppOpsManager.permissionToOp(Manifest.permission.POST_NOTIFICATIONS) ?: return true
+        val mode=ctx.getSystemService(android.app.AppOpsManager::class.java).unsafeCheckOpNoThrow(op,android.os.Process.myUid(),ctx.packageName)
+        return mode==android.app.AppOpsManager.MODE_ALLOWED || mode==android.app.AppOpsManager.MODE_DEFAULT
+    }
+    fun allowed(ctx: Context) = appOpAllowed(ctx) && NotificationManagerCompat.from(ctx).areNotificationsEnabled() &&
+        (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
-    fun reminder(ctx: Context, id: Long, title: String, text: String) = post(ctx, CH_DUES, (10_000 + id).toInt(), title, text)
+    fun reminder(ctx: Context, id: Long, title: String, text: String, urgent:Boolean=true) =
+        post(ctx,CH_DUES,(10_000+id).toInt(),title,text,tone=if(urgent)NoticeTone.URGENT else NoticeTone.WARNING)
+    /** Use the same ID as posting; cancellation also works when notification permission is off. */
+    fun cancelReminder(ctx: Context, id: Long) {
+        NotificationManagerCompat.from(ctx).cancel((10_000 + id).toInt())
+    }
+
     /** One notification per provider, so the bKash and IDLC SMS of one installment don't stack. */
     fun dps(ctx: Context, provider: String, title: String, text: String) =
-        post(ctx, CH_ACTIVITY, 400_000 + (provider.hashCode() and 0xFFFF), title, text)
+        post(ctx, CH_ACTIVITY, 400_000 + (provider.hashCode() and 0xFFFF), title, text,tone=NoticeTone.SUCCESS)
 
-    fun activity(ctx: Context, title: String, text: String) =
-        post(ctx, CH_ACTIVITY, (System.currentTimeMillis() % 100_000).toInt() + 200_000, title, text)
+    fun activity(ctx: Context, title: String, text: String,tone:NoticeTone=NoticeTone.NEUTRAL) =
+        post(ctx, CH_ACTIVITY, (System.currentTimeMillis() % 100_000).toInt() + 200_000, title, text,tone=tone)
+
+    fun lowBalance(ctx:Context,account:app.dotledger.model.Account,amount:Long,limit:Long)=
+        post(ctx,CH_DUES,500000+account.ordinal,"${account.label} low balance · ৳${app.dotledger.ui.Fmt.money(amount)}",
+            "Below your ৳${app.dotledger.ui.Fmt.money(limit)} limit. Open Ledger to review.",tone=NoticeTone.URGENT)
 
     /** Opens that month's detail. */
     fun summary(ctx: Context, month: java.time.YearMonth, title: String, text: String) =
         post(ctx, CH_ACTIVITY, 300_001, title, text, tab = MainActivity.TAB_STATS, month = month.toString())
 
     /** Opens the Stats tab, where statements are uploaded. */
-    fun statement(ctx: Context, title: String, text: String) = post(ctx, CH_DUES, 300_000, title, text, tab = MainActivity.TAB_STATS)
+    fun statement(ctx: Context, title: String, text: String) = post(ctx, CH_DUES, 300_000, title, text, tab = MainActivity.TAB_STATS,tone=NoticeTone.WARNING)
 
-    private fun post(ctx: Context, channel: String, id: Int, title: String, text: String, tab: Int = -1, month: String? = null) {
-        if (!allowed(ctx)) return
+    private fun post(ctx: Context, channel: String, id: Int, title: String, text: String, tab: Int = -1, month: String? = null,tone:NoticeTone=NoticeTone.NEUTRAL): Boolean {
+        if (!allowed(ctx)) return false
+        if (ctx.getSystemService(NotificationManager::class.java).getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val intent = Intent(ctx, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (tab >= 0) intent.putExtra(MainActivity.EXTRA_TAB, tab)
@@ -68,7 +90,7 @@ object Notifier {
         )
         val n = NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(R.drawable.ic_notif)
-            .setColor(0xFFD71921.toInt())
+            .setColor(tone.color)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -76,7 +98,7 @@ object Notifier {
             .setAutoCancel(true)
             .setPriority(if (channel == CH_DUES) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        try { NotificationManagerCompat.from(ctx).notify(id, n) } catch (_: SecurityException) { }
+        return try { NotificationManagerCompat.from(ctx).notify(id, n); true } catch (_: SecurityException) { false }
     }
 }
 
@@ -87,6 +109,7 @@ class DueWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, p
         val canReadSms = ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.READ_SMS) ==
             PackageManager.PERMISSION_GRANTED
         if (canReadSms) runCatching { container.ledger.syncRecent(applicationContext.contentResolver) }
+        container.ledger.checkAlerts()
         container.dues.sendDueReminders()
         container.statements.sendMonthlySummary()
         container.statements.sendMonthlyReminder()

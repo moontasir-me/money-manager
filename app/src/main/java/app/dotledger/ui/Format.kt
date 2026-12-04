@@ -71,9 +71,8 @@ object Fmt {
     }
 
     /** "1,250.50" or "1250" → paisa */
-    fun parseInput(s: String): Long? =
-        s.replace(",", "").trim().toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
-            ?.movePointRight(2)?.setScale(0, java.math.RoundingMode.HALF_UP)?.toLong()
+    fun parseInput(s: String): Long? = app.dotledger.model.Money.paisa(s)?.takeIf { it > 0 }
+
 }
 
 fun TxnEntity.acc(): Account = Account.of(account)
@@ -87,27 +86,14 @@ fun TxnEntity.month(): YearMonth = YearMonth.from(Fmt.date(timestamp))
 data class Summary(val income: Long, val spent: Long)
 
 fun summarize(list: List<TxnEntity>): Summary {
-    var inc = 0L
-    var out = 0L
-    for (t in list) if (t.counted()) { if (t.isOut()) out += t.total() else inc += t.total() }
-    return Summary(inc, out)
+    val rows = app.dotledger.data.Accounting.projected(list)
+    return Summary(rows.filter { !it.isOut() }.sumOf { it.amount }, rows.filter { it.isOut() }.sumOf { it.total() })
 }
 
-data class AccBal(val amount: Long?, val updated: Long?)
-
-fun accountBalances(txns: List<TxnEntity>, latest: List<BalanceEntity>): Map<Account, AccBal> {
-    val snap = latest.groupBy { it.account }.mapValues { (_, v) -> v.maxBy { it.id } }
-    val out = LinkedHashMap<Account, AccBal>()
-    for (a in Account.smsAccounts) {
-        val b = snap[a.name]
-        out[a] = AccBal(b?.amount, b?.timestamp)
-    }
-    val cash = txns.filter { it.acc() == Account.CASH }
-    if (cash.isNotEmpty()) {
-        out[Account.CASH] = AccBal(cash.sumOf { if (it.isOut()) -it.total() else it.total() }, cash.maxOf { it.timestamp })
-    }
-    return out
-}
+data class AccBal(val amount: Long?, val updated: Long?, val estimated: Boolean = false)
+fun accountBalances(txns: List<TxnEntity>, latest: List<BalanceEntity>): Map<Account, AccBal> =
+    (Account.smsAccounts + Account.CASH).filter { it != Account.CASH || txns.any { t -> t.account == "CASH" } || latest.any { b -> b.account == "CASH" } }
+        .associateWith { a -> app.dotledger.data.Accounting.balance(a, txns, latest).let { AccBal(it.amount, it.updated, it.estimated) } }
 
 /** Per-call phone charges: kept for the phone balance, hidden from the main lists. */
 fun TxnEntity.isMicro(): Boolean = acc() == Account.PHONE && category == Categories.CALL

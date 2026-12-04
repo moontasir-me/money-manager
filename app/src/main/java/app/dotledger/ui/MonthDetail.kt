@@ -29,6 +29,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -54,7 +56,7 @@ fun MonthDetailScreen(vm: MainVm, month: YearMonth, onClose: () -> Unit) {
     val txns by vm.txns.collectAsStateWithLifecycle()
     val statements by vm.statements.collectAsStateWithLifecycle()
     val name by vm.prefs.userName.collectAsStateWithLifecycle()
-    val report = remember(txns, month) { MonthReports.build(txns, month) }
+    val report = rememberCalculated(txns, month) { MonthReports.build(txns, month) } ?: return
     val colors = sliceColors(report.slices.size)
     val c = N.c
     BackHandler(onBack = onClose)
@@ -230,7 +232,7 @@ private fun DotPie(slices: List<Slice>, colors: List<Color>, modifier: Modifier)
     LaunchedEffect(slices) { reveal.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
     val empty = N.c.faint
 
-    Canvas(modifier) {
+    Canvas(modifier.semantics { contentDescription="Spending by category. "+slices.joinToString(". "){"${it.category}: ${Fmt.money(it.amount)}"} }) {
         val grid = 23
         val step = size.minDimension / grid
         val outer = size.minDimension / 2f

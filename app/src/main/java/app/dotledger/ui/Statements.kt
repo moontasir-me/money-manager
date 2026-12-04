@@ -1,9 +1,16 @@
 package app.dotledger.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,10 +33,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +59,7 @@ fun StatementsCard(month: YearMonth, saved: List<StatementEntity>, onUpload: () 
             Caption("Statement · ${Fmt.monthLabel(month)}", color = c.text)
             Spacer(Modifier.weight(1f))
             Box(
-                Modifier.size(36.dp).clip(CircleShape).background(c.red).tap(onUpload),
+                Modifier.size(36.dp).clip(CircleShape).background(app.dotledger.ui.theme.NothingRed).tap(onUpload),
                 contentAlignment = Alignment.Center,
             ) { DotIcon(DotIcons.PLUS, 14.dp, Color.White) }
         }
@@ -150,8 +155,8 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
     Spacer(Modifier.height(18.dp))
     Row {
         Stat("MATCHED", r.matched.toString(), c.text, Modifier.weight(1f))
-        Stat("ADDED", r.added.toString(), c.text, Modifier.weight(1f))
-        Stat("REVIEW", r.missing.size.toString(), if (r.missing.isEmpty()) c.text else c.red, Modifier.weight(1f))
+        Stat("ADDED", r.added.toString(), if(r.added>0)c.success else c.text, Modifier.weight(1f))
+        Stat("REVIEW", (r.missing.size+r.conflicts.size).toString(), if (r.missing.isEmpty()&&r.conflicts.isEmpty()) c.text else c.red, Modifier.weight(1f))
         Stat("EXTRA", r.extra.size.toString(), if (r.extra.isEmpty()) c.text else c.red, Modifier.weight(1f))
     }
     Spacer(Modifier.height(18.dp))
@@ -171,9 +176,12 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
             }
         }
         Spacer(Modifier.height(6.dp))
-        Caption("Balance updated from statement", size = 12.sp)
+        Caption(if(r.missing.isEmpty() && r.conflicts.isEmpty()) "Reviewed closing balance applied through the statement date" else "Closing balance awaits review", maxLines=2, size = 12.sp)
     }
 
+    vm.statementNotice?.let { notice ->
+        Spacer(Modifier.height(12.dp));Body(notice,color=if(notice.startsWith("Added"))c.success else c.dim,size=13.sp,maxLines=3)
+    }
     if (r.added > 0) {
         Spacer(Modifier.height(14.dp))
         Caption("Added ${r.added} missing ${if (r.added == 1) "entry" else "entries"} from the statement", size = 13.sp)
@@ -183,23 +191,35 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Caption("Check before adding · ${r.missing.size}", color = c.red)
             Spacer(Modifier.weight(1f))
-            Pill("Add all", true, { vm.addMissing(s.account, r.missing) })
+            if(r.missing.any{!it.uncertain}) NButton(if(vm.statementBusy) "Adding…" else "Add valid rows",
+                {vm.addMissing(s.account,r.missing.filterNot{it.uncertain})},enabled=!vm.busy&&!vm.statementBusy)
         }
         Spacer(Modifier.height(8.dp))
         r.missing.take(40).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Body(row.desc.ifBlank { "—" }, size = 14.sp, maxLines = 1)
+                    Body((if(row.uncertain) "Ambiguous columns · import named-column CSV: " else "")+row.desc.ifBlank { "—" }, size = 14.sp, maxLines = 1)
                     Caption(Fmt.epochDay(row.date.toEpochDay()) + (row.time?.let { " · %02d:%02d".format(it.hour, it.minute) } ?: ""), size = 12.sp)
                 }
                 Body((if (row.amount < 0) "−" else "+") + Fmt.money(abs(row.amount)), size = 14.sp,
                     color = if (row.amount < 0) c.text else c.red)
                 Spacer(Modifier.width(10.dp))
-                Box(
-                    Modifier.size(30.dp).clip(CircleShape).background(c.surface2).tap { vm.addMissing(s.account, listOf(row)) },
+                if(row.uncertain) Caption("CSV needed",color=c.red,size=10.sp) else Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(c.surface2).alpha(if(vm.statementBusy).4f else 1f)
+                        .semantics {contentDescription="Add ${Fmt.money(abs(row.amount))} on ${row.date}"}
+                        .clickable(enabled=!vm.busy&&!vm.statementBusy,role=Role.Button){vm.addMissing(s.account,listOf(row))},
                     contentAlignment = Alignment.Center,
                 ) { DotIcon(DotIcons.PLUS, 12.dp, c.text) }
             }
+        }
+    }
+    if(r.conflicts.isNotEmpty()) {
+        Spacer(Modifier.height(20.dp));Body("Amount or fee conflicts",color=c.red)
+        for(conflict in r.conflicts) {
+            Spacer(Modifier.height(12.dp));Body(conflict.row.desc,size=14.sp,maxLines=2)
+            Caption("App: ${Fmt.money(conflict.recorded.amount)} · fee ${Fmt.money(conflict.recorded.fee)}",maxLines=2)
+            Caption("Statement: ${Fmt.money(conflict.row.amount)} · fee ${Fmt.money(conflict.row.fee)}",color=c.red,maxLines=2)
+            NButton("Use statement values",{vm.resolveConflict(s.account,conflict)},filled=false,enabled=!vm.busy&&!vm.statementBusy)
         }
     }
     if (r.extra.isNotEmpty()) {
@@ -216,7 +236,7 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
         Spacer(Modifier.height(6.dp))
         Caption("Check these in log — delete if wrong", size = 12.sp)
     }
-    if (r.missing.isEmpty() && r.extra.isEmpty()) {
+    if (r.missing.isEmpty() && r.extra.isEmpty() && r.conflicts.isEmpty()) {
         Spacer(Modifier.height(20.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { DotText("ALL OK", pitch = 4.dp, color = c.red) }
     }

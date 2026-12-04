@@ -1,0 +1,42 @@
+# Changelog
+
+## 1.16
+- EBL and bKash PDFs are read by their table columns, so wrapped descriptions, fees, booking dates and bKash times stay with the right entry. An incomplete extraction stops with an error instead of importing part of a statement.
+- Tapping an entry shows its full statement description; SMS entries gain the linked statement details without losing their notes or locked category.
+- Review actions report what was added or already recorded. Matching checks references across the account and uses balances to tell repeated amounts apart.
+- Nothing Red `#D71921` in both themes; green for success, amber for warnings, red for failures and urgent states.
+
+## 1.15
+- Swipeable Balance, Month, Due and Phone cards with page dots.
+- Dot-matrix bKash, EBL and DBBL marks; dot phone mark for airtime.
+- Red, amber and green alert meanings, also used for notification tint.
+
+## 1.14
+- Dot-matrix headings, labels and figures; fewer labels on every screen.
+- Refresh button on each main screen re-checks recent SMS.
+- Uses the phone's installed NDot/NType82 fonts when the ROM exposes them, otherwise the app's own dot font. Nothing's font files are never bundled (their licence forbids redistribution).
+
+## 1.13
+- Visual refresh: balance card instruments, account cards, paired in/out totals and clearer navigation.
+
+## 1.12
+- A loan's posted reminder is cancelled as soon as its repayments close it; stale reminders from earlier versions are cleared on open.
+
+## 1.11
+- One balance projection: the latest snapshot plus later entries and fees. Current balances can be set in Settings.
+- Statement closing balances apply at the end of the covered day; corrected uploads replace them.
+- Statement rows matched by reference must agree on amount and fee; disagreements are shown for a choice. Missing rows are added only after confirmation.
+- Fees on transfers, loans and DPS count as spending.
+- Password-encrypted local backup and restore of the whole ledger and settings.
+- Writes, edits and erase are coordinated so background sync can't race them.
+- Separate DPS plans per provider account.
+- Room schema 6 is exported; migrations from every earlier version are tested on an emulator in CI.
+
+## 1.10
+- Failed or pending payment SMS are no longer recorded.
+- Exact, overflow-safe money parsing (Bengali digits included).
+- Stricter sender matching; provider DPS notices only from the provider.
+- Spreadsheet-safe CSV export.
+
+## 1.9
+- Dot-matrix ৳ icon, monthly summary notification and month screen with a dot pie, statement reminder on the 3rd.

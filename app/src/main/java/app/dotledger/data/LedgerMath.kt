@@ -54,16 +54,17 @@ object LoanMath {
  */
 object TransferPairing {
     private val ACCOUNTS = setOf(Account.BKASH.name, Account.EBL.name, Account.DBBL.name)
-    private val UNTOUCHED = setOf(Categories.LOAN, Categories.LOAN_REPAY, Categories.DPS)
+    private val TRANSFER_CATEGORIES = setOf(Categories.SELF_TRANSFER, "Sent", "Received", "Other", "Other Income")
     private const val WINDOW_MS = 24 * 60 * 60 * 1000L
 
     fun selfTransferIds(txns: List<TxnEntity>): Set<Long> {
-        val candidates = txns.filter { it.account in ACCOUNTS && !it.categoryLocked && it.category !in UNTOUCHED }
+        val candidates = txns.filter { it.account in ACCOUNTS && !it.categoryLocked && it.category in TRANSFER_CATEGORIES }
         val ins = candidates.filter { it.direction == Direction.IN.name }
         val used = HashSet<Long>()
         for (out in candidates.filter { it.direction == Direction.OUT.name }.sortedBy { it.timestamp }) {
             val match = ins
-                .filter { it.id !in used && it.account != out.account && it.amount == out.amount && abs(it.timestamp - out.timestamp) <= WINDOW_MS }
+                .filter { it.id !in used && it.account != out.account && it.amount == out.amount && abs(it.timestamp - out.timestamp) <= WINDOW_MS &&
+                    (out.category == Categories.SELF_TRANSFER || it.category == Categories.SELF_TRANSFER) }
                 .minByOrNull { abs(it.timestamp - out.timestamp) }
                 ?: continue
             used += out.id
@@ -81,9 +82,10 @@ data class DpsPayment(
     val balance: Long? = null,
     val weekly: Boolean? = null,
     val accountTail: String? = null,
+    val source: String = if (balance != null || accountTail != null) "PROVIDER" else "WALLET",
 )
 
-data class DpsMaturity(val provider: String, val time: Long, val amount: Long)
+data class DpsMaturity(val provider: String, val time: Long, val amount: Long, val accountTail: String? = null)
 
 /** A DPS plan reconstructed from history. [everyDays] 7 = weekly, 0 = monthly. */
 data class DpsPlan(
@@ -98,6 +100,7 @@ data class DpsPlan(
     val installments: Int,
     val saved: Long,
     val maturedAmount: Long?,
+    val identity: String = "",
 ) {
     val matured: Boolean get() = maturedAmount != null
 }
@@ -113,74 +116,56 @@ object DpsPlanner {
     const val WEEKLY = 7
 
     fun plan(payments: List<DpsPayment>, maturities: List<DpsMaturity>): List<DpsPlan> {
-        val plans = mutableListOf<DpsPlan>()
-        val providers = (payments.map { it.provider } + maturities.map { it.provider }).distinct()
-        for (provider in providers) {
-            val merged = merge(payments.filter { it.provider == provider }.sortedBy { it.time })
-            val ends = maturities.filter { it.provider == provider }.sortedBy { it.time }
+        val result = mutableListOf<DpsPlan>()
+        for (provider in (payments.map { it.provider } + maturities.map { it.provider }).distinct()) {
+            val source = payments.filter { it.provider == provider }.sortedBy { it.time }
+            val wallets = source.filter { it.source == "WALLET" }.toMutableList()
+            val confirmed = source.filter { it.source != "WALLET" }.map { p ->
+                val candidate = wallets.filter { it.amount == p.amount && kotlin.math.abs(p.time-it.time) <= SAME_INSTALLMENT_MS }
+                    .minByOrNull { kotlin.math.abs(p.time-it.time) }
+                if (candidate != null) { wallets.remove(candidate); p.copy(time = candidate.time) } else p
+            }
+            val tails = confirmed.mapNotNull { it.accountTail }.distinct()
+            val merged = (confirmed + wallets.map { if (tails.size == 1) it.copy(accountTail = tails.single()) else it }).sortedBy { it.time }
+            val groups = merged.groupBy { it.accountTail }
             var seq = 0
-            var current: MutableList<DpsPayment>? = null
-            var lastWeekly: Boolean? = null
-
-            fun close(maturity: DpsMaturity?) {
-                val list = current ?: return
-                val plan = build(provider, ++seq, list, maturity?.amount, lastWeekly)
-                plans += plan
-                lastWeekly = plan.everyDays == WEEKLY
-                current = null
-            }
-
-            val events = merged.map { it.time to it } + ends.map { it.time to it }
-            for ((_, e) in events.sortedBy { it.first }) {
-                when (e) {
-                    is DpsPayment -> (current ?: mutableListOf<DpsPayment>().also { current = it }) += e
-                    is DpsMaturity -> close(e)
+            val inherited = source.mapNotNull { it.weekly }.lastOrNull()
+            for ((tail, stream) in groups.entries.sortedBy { it.value.first().time }) {
+                val ends = maturities.filter { it.provider == provider && (it.accountTail == tail || it.accountTail == null && groups.size == 1) }.sortedBy { it.time }
+                var current = mutableListOf<DpsPayment>()
+                var frequency = inherited
+                var generation = 0L
+                fun close(end: DpsMaturity?) {
+                    if (current.isEmpty()) return
+                    val p = build(provider, ++seq, current, end?.amount, frequency)
+                    result += p.copy(identity = "dps:${provider.lowercase()}:${tail ?: "unassigned"}:$generation")
+                    frequency = p.everyDays == WEEKLY
+                    current = mutableListOf()
                 }
-            }
-            close(null)
-        }
-        return plans
-    }
-
-    private fun merge(sorted: List<DpsPayment>): List<DpsPayment> {
-        val out = mutableListOf<DpsPayment>()
-        for (p in sorted) {
-            val prev = out.lastOrNull()
-            if (prev != null && prev.amount == p.amount && p.time - prev.time <= SAME_INSTALLMENT_MS) {
-                out[out.lastIndex] = prev.copy(
-                    balance = p.balance ?: prev.balance,
-                    weekly = p.weekly ?: prev.weekly,
-                    accountTail = p.accountTail ?: prev.accountTail,
-                )
-            } else {
-                out += p
+                for ((_, e) in (stream.map { it.time to it } + ends.map { it.time to it }).sortedBy { it.first }) {
+                    when (e) {
+                        is DpsPayment -> current += e
+                        is DpsMaturity -> { close(e); generation = e.time }
+                    }
+                }
+                close(null)
             }
         }
-        return out
+        return result.sortedBy { it.firstPaid }
     }
 
     private fun build(provider: String, seq: Int, list: List<DpsPayment>, maturedAmount: Long?, inherited: Boolean?): DpsPlan {
         val stated = list.mapNotNull { it.weekly }.lastOrNull()
         val weekly = stated ?: inferWeekly(list) ?: inherited ?: false
         val last = list.last()
-        return DpsPlan(
-            provider = provider,
-            seq = seq,
-            accountTail = list.mapNotNull { it.accountTail }.lastOrNull(),
-            amount = last.amount,
-            everyDays = if (weekly) WEEKLY else 0,
-            firstPaid = list.first().time,
-            lastPaid = last.time,
-            installments = list.size,
-            saved = list.mapNotNull { it.balance }.lastOrNull() ?: list.sumOf { it.amount },
-            maturedAmount = maturedAmount,
-        )
+        val snapshotIndex = list.indexOfLast { it.balance != null }
+        val saved = if (snapshotIndex >= 0) list[snapshotIndex].balance!! + list.drop(snapshotIndex+1).sumOf { it.amount } else list.sumOf { it.amount }
+        return DpsPlan(provider, seq, list.mapNotNull { it.accountTail }.lastOrNull(), last.amount,
+            if (weekly) WEEKLY else 0, list.first().time, last.time, list.size, saved, maturedAmount)
     }
-
-    /** Median gap between installments: about a week → weekly. Null with fewer than two payments. */
     private fun inferWeekly(list: List<DpsPayment>): Boolean? {
         if (list.size < 2) return null
-        val gaps = list.zipWithNext { a, b -> (b.time - a.time) / DAY_MS }.sorted()
-        return gaps[gaps.size / 2] <= 10
+        val gaps = list.zipWithNext { a,b -> (b.time-a.time)/DAY_MS }.sorted()
+        return gaps[gaps.size/2] <= 10
     }
 }
