@@ -323,12 +323,15 @@ class AuditInstrumentation:Instrumentation() {
             verify(manager.activeNotifications.first{it.id==(10000+loanId).toInt()}.notification.color==0xFFD71921.toInt(),"due-today notification uses urgent red")
             val repayment="Your Digital Loan Repayment of Tk 500.25 is successful. Balance Tk 90.14. TrxID CANCELLOAN1"
             verify(ledger.ingest("bKash",repayment,now+3000,live=true)==Outcome.ADDED,"repayment SMS is recorded automatically")
-            verify(!dao.allLoans().first{it.id==loanId}.active && !visible(loanId),"repaid loan notification automatically removed")
+            verify(!dao.allLoans().first{it.id==loanId}.active,"repayment closes the loan")
+            awaitUi("repaid loan notification automatically removed"){!visible(loanId)}
             verify(visible(otherId),"unrelated loan reminder is preserved")
             // Existing installations may already contain an inactive loan with a visible alert.
             app.dotledger.notify.Notifier.reminder(ctx,loanId,"Stale loan reminder","Already paid")
+            // Posting is asynchronous: wait until the stale alert is showing before reconciling.
+            awaitUi("stale loan reminder did not post"){visible(loanId)}
             dues.sendDueReminders()
-            verify(!visible(loanId)&&visible(otherId),"scheduled/resume reconciliation clears legacy paid-loan alerts")
+            awaitUi("scheduled/resume reconciliation clears legacy paid-loan alerts"){!visible(loanId)&&visible(otherId)}
             dao.insertTxn(TxnEntity(account="BKASH",direction="OUT",amount=137420,category=Categories.LOAN_REPAY,
                 timestamp=now+4000,source="STATEMENT",dedupeKey="historical-loan-installment"))
             dues.rebuild(dao.allTxns())
