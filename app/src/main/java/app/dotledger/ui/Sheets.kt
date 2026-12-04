@@ -112,6 +112,13 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
     var note by remember(t.id) { mutableStateOf(t.note.orEmpty()) }
     var rememberRule by remember(t.id) { mutableStateOf(false) }
     var showSms by remember { mutableStateOf(false) }
+    var statementRows by remember(t.id) { mutableStateOf<List<app.dotledger.statement.RowMatch>>(emptyList()) }
+    var descriptionFailed by remember(t.id) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(t.id) {
+        try { statementRows=vm.statementDescriptions(t) }
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(e:Exception){descriptionFailed=true}
+    }
     var confirmDelete by remember { mutableStateOf(false) }
     fun close() = scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
 
@@ -136,7 +143,22 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
             InfoRow("FEE", if (t.fee > 0) Fmt.money(t.fee) else null)
             InfoRow("BALANCE AFTER", t.balanceAfter?.let { Fmt.money(it) })
             InfoRow("TRX ID", t.trxId)
-            InfoRow("SOURCE", if (t.source == "SMS") "SMS · ${t.sender}" else "MANUAL")
+            InfoRow("SOURCE", when (t.source) { "SMS" -> "SMS · ${t.sender}"; "STATEMENT" -> "Statement"; else -> "Manual" })
+
+            val descriptions=statementRows.map{it.row.desc}.filter{it.isNotBlank()}.distinct()
+                .ifEmpty { if(t.source=="STATEMENT")listOfNotNull(t.body?.takeIf{it.isNotBlank()}) else emptyList() }
+            if(descriptions.isNotEmpty()) {
+                Spacer(Modifier.height(18.dp))
+                Caption("Statement description")
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Column(Modifier.fillMaxWidth().background(N.c.surface2,RoundedCornerShape(18.dp)).padding(14.dp),
+                        verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                        descriptions.forEach { Body(it,size=14.sp) }
+                    }
+                }
+            }
+            if(descriptionFailed) { Spacer(Modifier.height(10.dp));Caption("Couldn't load statement details",color=N.c.red) }
 
             Spacer(Modifier.height(18.dp))
             Caption("Category")
@@ -148,7 +170,7 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
                 Row(Modifier.fillMaxWidth().tap { rememberRule = !rememberRule }, verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(20.dp).clip(RoundedCornerShape(6.dp))
-                            .background(if (rememberRule) N.c.red else N.c.surface2),
+                            .background(if (rememberRule) app.dotledger.ui.theme.NothingRed else N.c.surface2),
                         contentAlignment = Alignment.Center,
                     ) { if (rememberRule) Text("✓", color = N.c.bg, fontSize = 13.sp) }
                     Spacer(Modifier.width(10.dp))
@@ -161,7 +183,7 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
             Spacer(Modifier.height(10.dp))
             NField(note, { note = it.take(200) }, "Add a note", singleLine = false)
 
-            if (!t.body.isNullOrBlank()) {
+            if (t.source=="SMS" && !t.body.isNullOrBlank()) {
                 Spacer(Modifier.height(14.dp))
                 Caption(if (showSms) "Hide SMS" else "View original SMS", Modifier.tap { showSms = !showSms }, color = N.c.text)
                 if (showSms) {
@@ -176,8 +198,7 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 NButton("Delete", { confirmDelete = true }, Modifier.weight(1f), filled = false, danger = true)
                 NButton("Save", {
-                    vm.save(t.copy(category = cat, note = note.trim().ifBlank { null }), rememberRule)
-                    close()
+                    scope.launch { if(vm.saveEntry(t.copy(category = cat, note = note.trim().ifBlank { null }), rememberRule)){state.hide();onDismiss()} }
                 }, Modifier.weight(1f))
             }
             Spacer(Modifier.height(20.dp))
@@ -191,14 +212,14 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
             title = { Caption("Delete entry?", color = N.c.text, size = 13.sp) },
             text = { Body("It will be hidden and won't come back on re-import.", color = N.c.dim, size = 14.sp) },
             confirmButton = {
-                TextButton({ confirmDelete = false; vm.delete(t); close() }) { Caption("Delete", color = N.c.red) }
+                TextButton({ confirmDelete = false;scope.launch {if(vm.deleteEntry(t)){state.hide();onDismiss()}} }) { Caption("Delete", color = N.c.red) }
             },
             dismissButton = { TextButton({ confirmDelete = false }) { Caption("Cancel", color = N.c.text) } },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddSheet(vm: MainVm, onDismiss: () -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -223,17 +244,21 @@ fun AddSheet(vm: MainVm, onDismiss: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             NField(amount, { s -> amount = s.filter { it.isDigit() || it == '.' || it == ',' }.take(12) }, "0.00",
                 keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal), mono = true, size = 28.sp)
+            if (amount.isNotBlank() && parsed == null) {
+                Spacer(Modifier.height(8.dp))
+                Caption("Enter a positive amount with up to two decimal places", color = N.c.red, maxLines = 2, size = 12.sp)
+            }
             Spacer(Modifier.height(18.dp))
             Caption("Account")
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(Account.CASH, Account.BKASH, Account.EBL, Account.DBBL).forEach { a ->
                     Pill(a.label, a == account, { account = a })
                 }
             }
             if (account != Account.CASH) {
                 Spacer(Modifier.height(8.dp))
-                Caption("${account.label} balance comes from SMS", size = 12.sp)
+                Caption("Included in the balance until the next reported snapshot covers it", size = 12.sp)
             }
             Spacer(Modifier.height(18.dp))
             Caption("Category")
@@ -244,8 +269,7 @@ fun AddSheet(vm: MainVm, onDismiss: () -> Unit) {
             Spacer(Modifier.height(24.dp))
             NButton("Save", {
                 if (parsed != null) {
-                    vm.addManual(account, dir, parsed, cat, note.trim())
-                    scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
+                    scope.launch { if(vm.createEntry(account,dir,parsed,cat,note.trim())) {state.hide();onDismiss()} }
                 }
             }, Modifier.fillMaxWidth(), enabled = parsed != null)
             Spacer(Modifier.height(20.dp))
@@ -303,10 +327,10 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
             Spacer(Modifier.height(24.dp))
             if (due != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NButton("Stop", { vm.stopDue(due); close() }, Modifier.weight(1f), filled = false, danger = true)
+                    NButton("Stop", { scope.launch{if(vm.stopDueEntry(due)){state.hide();onDismiss()}} }, Modifier.weight(1f), filled = false, danger = true)
                     // Loans follow repayment SMS / statements; a manual tick would be undone by the next rebuild.
                     if (due.kind != DueKind.LOAN) {
-                        NButton("Paid", { vm.markDuePaid(due); close() }, Modifier.weight(1f), filled = false)
+                        NButton("Paid", { scope.launch{if(vm.payDue(due)){state.hide();onDismiss()}} }, Modifier.weight(1f), filled = false)
                     }
                 }
                 if (due.kind == DueKind.LOAN) {
@@ -317,14 +341,14 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
             }
             NButton("Save", {
                 if (parsed != null && title.isNotBlank()) {
-                    vm.saveDue(
+                    scope.launch { val saved=vm.saveDueEntry(
                         due?.copy(title = title.trim(), amount = parsed, nextDue = next)
                             ?: DueEntity(kind = DueKind.CUSTOM, title = title.trim(), amount = parsed, firstDue = next,
                                 nextDue = next, createdAt = System.currentTimeMillis(), dedupeKey = "c:" + System.nanoTime()),
                     )
-                    close()
+                    if(saved){state.hide();onDismiss()} }
                 }
-            }, Modifier.fillMaxWidth(), enabled = parsed != null && title.isNotBlank())
+            }, Modifier.fillMaxWidth(), enabled = !vm.busy && parsed != null && title.isNotBlank())
             Spacer(Modifier.height(20.dp))
         }
     }

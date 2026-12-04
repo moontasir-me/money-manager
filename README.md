@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/moontasir-me/money-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/moontasir-me/money-manager/actions/workflows/ci.yml)
 
-Ledger is an offline money manager for Android. It reads bKash, EBL, DBBL/Rocket and mobile-operator SMS on the phone and turns them into a ledger, account balances, loan and DPS reminders and monthly statistics. It uses a Nothing OS–style design: flat widget tiles, dot-matrix numbers, monochrome controls and a single red accent.
+Ledger is an offline money manager for Android. It reads bKash, EBL, DBBL/Rocket and mobile-operator SMS on the phone and turns them into a ledger, account balances, loan and DPS reminders and monthly statistics. It uses a Nothing OS–style design: readable tabular amounts, dot-matrix accents, monochrome controls and a restrained red accent.
 
 <p>
   <img src="docs/home.png" width="200" alt="Home: widget stack and account tiles">
@@ -20,7 +20,7 @@ Ledger is an offline money manager for Android. It reads bKash, EBL, DBBL/Rocket
 - **Accurate timing:** entries use the transaction time written in the SMS (bKash, EBL, DBBL), and the time the phone received it is kept too. SMS that arrive late or out of order don't make an older balance look newer.
 - **Auto-sync:** the recent inbox is re-checked when the app opens and twice a day, so SMS missed by the live receiver (for example, blocked by a battery saver) are still recorded.
 - **OTP-safe:** OTP and verification messages are dropped before anything is stored.
-- **Balances:** per-account balance from the latest SMS, phone balance over USSD, and a low-balance alert per account.
+- **Balances:** latest reported or manually set balance plus subsequent ledger movements, with snapshot anchoring to avoid double counting. Phone balance supports USSD and estimated top-ups. Each account has a configurable low-balance alert; 0 disables it.
 - **Loans and DPS:**
   - loan notices and repayments are tracked automatically; a loan closes once repaid
   - DPS plans are built from bKash payments and the provider's own SMS (e.g. IDLC): weekly or monthly, amount saved, next dates, and maturity
@@ -37,17 +37,17 @@ Ledger is an offline money manager for Android. It reads bKash, EBL, DBBL/Rocket
 - **Statement check:**
   - upload a bKash, EBL or DBBL statement as a PDF (password-protected supported) or CSV; the bank is detected from the header
   - rows are matched by TrxID first, then by amount and date; results are saved per month, so a six-month bKash statement fills every month
-  - transactions bKash never sent an SMS for are added automatically, keeping the statement's date, time, fee and TrxID; rows that look like an existing entry are held for review; if the SMS arrives later, it updates that entry instead of duplicating it
+  - missing transactions require confirmation before insertion; ambiguous layouts remain for review. Reference matches validate principal and fee. Disagreements between SMS and statements show an explicit choice of values
   - a reminder on the 3rd of every month to upload last month's statements
 - **Monthly summary:** when a month ends, a notification sums it up; tap it, the This month widget or the Stats spending card to open the month with a dot-matrix pie of spending by category, money in, saved, per-day average, DPS, loans, fees, biggest expense and spending by account.
-- **Export:** CSV export of all entries.
+- **Backup and export:** password-encrypted full local backup/restore, plus CSV export. Backups include rules, reminders, DPS, deleted-entry tombstones, statement reviews and settings.
 
 ## Privacy
 
 Everything stays on the device:
 
 - The app has **no `INTERNET` permission**, so it cannot send data anywhere.
-- Backup and device transfer are disabled (`allowBackup="false"` and data-extraction rules).
+- Automatic Android cloud backup and device transfer are disabled (`allowBackup="false"`). You control encrypted local backups through Settings → Data.
 - Statement PDFs are read with Android's built-in PDF reader. No third-party PDF code is bundled.
 
 ## Install
@@ -68,6 +68,7 @@ Requirements: JDK 17 and the Android SDK (platform 35).
 ./gradlew :app:testDebugUnitTest   # unit tests
 ./gradlew :app:lintRelease         # Android lint
 ./gradlew :app:assembleRelease     # app/build/outputs/apk/release/app-release.apk
+./gradlew :app:connectedDebugAndroidTest   # Room migration and persistence checks (needs an emulator)
 ```
 
 ### Signing
@@ -121,6 +122,14 @@ app/src/main/java/app/dotledger/
 4. In the app, tap **Retry** in Unread SMS, or import again. Imports never create duplicates.
 
 If a sender name is different on your phone, change it in **Setup → Senders**.
+
+## Limits
+
+- PDF statements need Android 15 or newer; scanned (image-only) PDFs need a CSV with named columns.
+- Nothing's NDot/NType82 fonts are used only if the phone exposes them; they are never bundled.
+- Android has no Finance app category, so the APK declares Productivity. Nothing's Smart Drawer decides its own grouping.
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Tech
 

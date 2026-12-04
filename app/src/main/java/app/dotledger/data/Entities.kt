@@ -53,6 +53,8 @@ data class BalanceEntity(
     val amount: Long,
     val timestamp: Long,
     val dedupeKey: String,
+    @ColumnInfo(defaultValue = "'SMS'") val kind: String = "SMS",
+    val txnId: Long? = null,
 )
 
 @Entity(tableName = "unmatched", indices = [Index(value = ["dedupeKey"], unique = true)])
@@ -63,6 +65,7 @@ data class UnmatchedEntity(
     val body: String,
     val timestamp: Long,
     val dedupeKey: String,
+    val reason: String? = null,
 )
 
 /** An upcoming payment: a loan installment, a DPS, or a manual reminder. Dates are epoch days. */
@@ -127,3 +130,16 @@ data class StatementEntity(
 
 @Entity(tableName = "rules")
 data class RuleEntity(@PrimaryKey val keyword: String, val category: String)
+
+/** Latest uploaded rows are retained so review decisions and summary counters survive closing the sheet. */
+@Entity(tableName = "statement_lines", indices = [Index(value = ["lineKey"], unique = true), Index(value = ["account", "month"])])
+data class StatementLineEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val lineKey: String, val account: String, val month: String, val day: Long,
+    val amount: Long, val fee: Long, val balance: Long?, val description: String,
+    val seconds: Int?, val trxId: String?, val coverageEnd: Long,
+)
+
+/** Crash-recovery journal for preferences committed alongside a restored database. */
+@Entity(tableName="restore_journal")
+data class RestoreJournalEntity(@PrimaryKey val id:Int=1,val preferences:String)

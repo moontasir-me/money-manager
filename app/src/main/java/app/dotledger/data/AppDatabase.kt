@@ -8,22 +8,36 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [TxnEntity::class, BalanceEntity::class, UnmatchedEntity::class, RuleEntity::class, DueEntity::class, StatementEntity::class, DpsEventEntity::class],
-    version = 5,
-    exportSchema = false,
+    entities = [TxnEntity::class, BalanceEntity::class, UnmatchedEntity::class, RuleEntity::class, DueEntity::class, StatementEntity::class, DpsEventEntity::class, StatementLineEntity::class, RestoreJournalEntity::class],
+    version = 6,
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): LedgerDao
 
     companion object {
-        fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "ledger.db").addMigrations(M1_2, M2_3, M3_4, M4_5).build()
+        fun create(context: Context, name: String = "ledger.db"): AppDatabase =
+            Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(M1_2, M2_3, M3_4, M4_5, M5_6).build()
+
+        val M5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS restore_journal (id INTEGER NOT NULL PRIMARY KEY, preferences TEXT NOT NULL)")
+                db.execSQL("ALTER TABLE unmatched ADD COLUMN reason TEXT")
+                db.execSQL("ALTER TABLE balances ADD COLUMN kind TEXT NOT NULL DEFAULT 'SMS'")
+                db.execSQL("ALTER TABLE balances ADD COLUMN txnId INTEGER")
+                db.execSQL("UPDATE balances SET kind='STATEMENT', timestamp=timestamp+86399999 WHERE dedupeKey LIKE 'stmt:%'")
+                db.execSQL("UPDATE balances SET kind='USSD' WHERE dedupeKey LIKE 'ussd:%'")
+                db.execSQL("CREATE TABLE IF NOT EXISTS statement_lines (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, lineKey TEXT NOT NULL, account TEXT NOT NULL, month TEXT NOT NULL, day INTEGER NOT NULL, amount INTEGER NOT NULL, fee INTEGER NOT NULL, balance INTEGER, description TEXT NOT NULL, seconds INTEGER, trxId TEXT, coverageEnd INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_statement_lines_lineKey ON statement_lines(lineKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_statement_lines_account_month ON statement_lines(account, month)")
+            }
+        }
 
         /**
          * 1.5 → 1.6: keep the SMS receive time next to the transaction time, and move statement
          * closing balances from the end to the start of their last day so same-day SMS win.
          */
-        private val M4_5 = object : Migration(4, 5) {
+        val M4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `txns` ADD COLUMN `receivedAt` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("UPDATE `txns` SET `receivedAt` = `timestamp` WHERE `source` = 'SMS'")
@@ -32,7 +46,7 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /** 1.4 → 1.5: user overrides survive a rebuild; weekly dues; DPS provider SMS. */
-        private val M3_4 = object : Migration(3, 4) {
+        val M3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `txns` ADD COLUMN `categoryLocked` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE `dues` ADD COLUMN `userStopped` INTEGER NOT NULL DEFAULT 0")
@@ -47,7 +61,7 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /** 1.2 → 1.3: statement match results. */
-        private val M2_3 = object : Migration(2, 3) {
+        val M2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `statements` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
@@ -59,7 +73,7 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /** 1.0 → 1.1: adds the dues table. Existing entries are kept. */
-        private val M1_2 = object : Migration(1, 2) {
+        val M1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `dues` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +

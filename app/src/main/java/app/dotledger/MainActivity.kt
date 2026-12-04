@@ -14,6 +14,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import app.dotledger.ui.Caption
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,15 +37,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import app.dotledger.ui.LedgerTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +59,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -143,6 +158,7 @@ private fun AppRoot(
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var logFilter by remember { mutableStateOf<Account?>(null) }
+    val scope=rememberCoroutineScope()
     var openTxn by remember { mutableStateOf<TxnEntity?>(null) }
     var adding by remember { mutableStateOf(false) }
     var dueEditor by remember { mutableStateOf<DueEditor?>(null) }
@@ -203,23 +219,31 @@ private fun AppRoot(
 
     BackHandler(enabled = tab != 0) { tab = 0 }
 
+    val snackbar=remember { SnackbarHostState() }
+    LaunchedEffect(vm.refreshMessage) {
+        vm.refreshMessage?.let { snackbar.showSnackbar(it);vm.clearRefreshMessage() }
+    }
+
     // --- layout ---
     Box(Modifier.fillMaxSize().background(N.c.bg)) {
-        Box(Modifier.fillMaxSize().statusBarsPadding()) {
-            when (tab) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            LedgerTopBar(vm)
+            Crossfade(targetState=tab,modifier=Modifier.weight(1f),animationSpec=tween(180),label="screen") { currentTab ->
+            when (currentTab) {
                 0 -> HomeScreen(
                     vm,
                     onAskSms = askSms,
                     onCheckPhone = checkPhone,
                     onOpenAccount = { logFilter = it; tab = 1 },
-                    onOpenTxn = { openTxn = it },
+                    onOpenTxn = { t -> scope.launch{openTxn=vm.loadEntry(t.id)} },
                     onViewAll = { logFilter = null; tab = 1 },
                     onOpenDue = { dueEditor = DueEditor(it) },
                     onOpenMonth = { detailMonth = it },
                 )
-                1 -> LogScreen(vm, logFilter, { logFilter = it }, { openTxn = it })
+                1 -> LogScreen(vm, logFilter, { logFilter = it }, { t -> scope.launch{openTxn=vm.loadEntry(t.id)} })
                 MainActivity.TAB_STATS -> StatsScreen(vm) { detailMonth = it }
                 else -> SetupScreen(vm, askSms, askPhone, checkPhone, onAppInfo, askNotif)
+            }
             }
         }
         // Fade behind the floating dock so scrolling content doesn't show through it.
@@ -227,6 +251,20 @@ private fun AppRoot(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(120.dp)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, N.c.bg))),
         )
+        SnackbarHost(snackbar,Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start=20.dp,end=20.dp,bottom=94.dp)) { data ->
+            val message=data.visuals.message
+            val failed=message.contains("failed",true)
+            val warning=listOf("review","paused","Allow").any{message.contains(it,true)}
+            androidx.compose.material3.Snackbar(
+                containerColor=if(failed)app.dotledger.ui.theme.NothingRed else if(warning)N.c.warningSoft else N.c.surface2,
+                contentColor=if(failed)Color.White else N.c.text,
+                shape=androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(if(failed)Color.White else if(warning)N.c.warning else N.c.success))
+                    Spacer(Modifier.size(12.dp));Caption(message,color=if(failed)Color.White else N.c.text,maxLines=2)
+                }
+            }
+        }
         Dock(
             tab = tab,
             onTab = { tab = it },
@@ -243,35 +281,35 @@ private fun AppRoot(
     if (adding) AddSheet(vm) { adding = false }
     dueEditor?.let { DueSheet(vm, it.due) { dueEditor = null } }
     if (vm.stmt != null) StatementSheet(vm)
+    vm.actionError?.let { message -> androidx.compose.material3.AlertDialog(onDismissRequest={vm.clearError()},
+        title={androidx.compose.material3.Text("Couldn't complete the action")},text={androidx.compose.material3.Text(message)},
+        confirmButton={androidx.compose.material3.TextButton(onClick={vm.clearError()}){androidx.compose.material3.Text("OK")}}) }
 }
 
-/** Floating Nothing-style dock: icons in a rounded bar, the active one in a filled circle, plus a separate add button. */
+/** Labeled navigation with a restrained floating surface and full touch targets. */
 @Composable
 private fun Dock(tab: Int, onTab: (Int) -> Unit, onAdd: (() -> Unit)?, modifier: Modifier = Modifier) {
     val c = N.c
-    Row(
-        modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            Modifier.weight(1f).height(64.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(c.surface).padding(8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    Row(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.weight(1f).height(72.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(c.surface).padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             TABS.forEachIndexed { i, icon ->
                 val active = i == tab
-                Box(
-                    Modifier.size(48.dp).clip(CircleShape).background(if (active) c.text else Color.Transparent).tap { onTab(i) },
-                    contentAlignment = Alignment.Center,
-                ) { DotIcon(icon, 20.dp, if (active) c.bg else c.dim) }
+                val tabBg by animateColorAsState(if(active)c.text else Color.Transparent,tween(180),label="tab background")
+                val tabFg by animateColorAsState(if(active)c.bg else c.dim,tween(180),label="tab foreground")
+                Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
+                    .background(tabBg)
+                    .selectable(active, role = Role.Tab, onClick = { onTab(i) }),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    DotIcon(icon, 18.dp, tabFg)
+                    Spacer(Modifier.height(5.dp))
+                    Caption(listOf("Home", "Activity", "Insights", "Settings")[i], color = tabFg, size = 10.sp)
+                }
             }
         }
-        if (onAdd != null) {
-            Box(
-                Modifier.size(64.dp).shadow(12.dp, CircleShape, spotColor = c.red).clip(CircleShape).background(c.red).tap(onAdd),
-                contentAlignment = Alignment.Center,
-            ) { DotIcon(DotIcons.PLUS, 22.dp, Color.White) }
-        }
+        if (onAdd != null) Box(Modifier.size(56.dp).clip(CircleShape).background(app.dotledger.ui.theme.NothingRed)
+            .semantics { contentDescription = "Add a transaction" }.clickable(role = Role.Button, onClick = onAdd),
+            contentAlignment = Alignment.Center) { DotIcon(DotIcons.PLUS, 22.dp, Color.White) }
     }
 }

@@ -1,13 +1,13 @@
 package app.dotledger.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.Flow
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.net.Uri
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -41,7 +41,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
     val prefs = c.prefs
 
     private fun <T> stream(flow: Flow<List<T>>) =
-        flow.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        flow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val txns = stream(c.dao.observeTxns())
     val balances = stream(c.dao.observeLatestBalances())
@@ -72,11 +72,12 @@ class MainVm(app: Application) : AndroidViewModel(app) {
     private val _lowLimits = MutableStateFlow(readLimits())
     val lowLimits: StateFlow<Map<Account, Long>> = _lowLimits.asStateFlow()
 
-    private fun readLimits() = Account.smsAccounts.associateWith { prefs.lowLimit(it) }
+    private fun readLimits() = Account.entries.associateWith { prefs.lowLimit(it) }
 
     fun setLowLimit(a: Account, paisa: Long) {
         prefs.setLowLimit(a, paisa)
         _lowLimits.value = readLimits()
+        viewModelScope.launch { ledger.checkAlerts() }
     }
 
     // ---------- permissions ----------
@@ -94,8 +95,9 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         phoneGranted = has(Manifest.permission.CALL_PHONE) && has(Manifest.permission.READ_PHONE_STATE)
         notifGranted = Notifier.allowed(getApplication())
         viewModelScope.launch {
-            if (smsGranted && !importing) runCatching { ledger.syncRecent(getApplication<Application>().contentResolver) }
+            if (smsGranted && !importing && !refreshing) runCatching { ledger.syncRecent(getApplication<Application>().contentResolver) }
             lastSync = prefs.lastSyncAt
+            runCatching { ledger.checkAlerts() }
             runCatching { duesRepo.sendDueReminders() }
             runCatching { statementRepo.sendMonthlySummary() }
             runCatching { statementRepo.sendMonthlyReminder() }
@@ -107,22 +109,54 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    var refreshing by mutableStateOf(false); private set
+    var refreshTick by mutableStateOf(0); private set
+    var refreshMessage by mutableStateOf<String?>(null); private set
+    private var refreshJob:kotlinx.coroutines.Job?=null
+    fun clearRefreshMessage(){refreshMessage=null}
+    fun refresh() {
+        if(refreshing)return
+        refreshTick++
+        refreshMessage=null
+        if(!has(Manifest.permission.READ_SMS)){refreshMessage="Allow SMS access in Settings";return}
+        if(!prefs.trackingEnabled){refreshMessage="SMS tracking is paused";return}
+        if(importing){refreshMessage="Import in progress";return}
+        refreshing=true
+        refreshJob=viewModelScope.launch {
+            try {
+                val stats=ledger.syncRecent(getApplication<Application>().contentResolver)
+                ledger.checkAlerts();duesRepo.sendDueReminders();DuesWidget.refresh(getApplication())
+                lastSync=prefs.lastSyncAt
+                refreshMessage=when {
+                    stats.unmatched>0 -> "${stats.unmatched} messages need review"
+                    stats.added+stats.balances>0 -> "${stats.added+stats.balances} updates"
+                    else -> "Up to date"
+                }
+            } catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){refreshMessage="Refresh failed. Try again."}
+            finally{refreshing=false}
+        }
+    }
+
     // ---------- SMS import ----------
 
     var importing by mutableStateOf(false); private set
     var lastSync by mutableStateOf(0L); private set
     var importMsg by mutableStateOf<String?>(null); private set
 
+    private var importJob:kotlinx.coroutines.Job?=null
     fun import(days: Int) {
-        if (importing || !smsGranted) return
+        if (importing || refreshing || !smsGranted) return
         importing = true
         importMsg = "SCANNING…"
         val since = if (days <= 0) 0L else System.currentTimeMillis() - days * DAY_MS
-        viewModelScope.launch {
+        importJob=viewModelScope.launch {
             importMsg = try {
+                ledger.resumeTracking(history = true)
                 val s = ledger.importInbox(getApplication<Application>().contentResolver, since) { importMsg = "SCANNED $it…" }
                 ledger.rebuild()
                 "${s.added} NEW · ${s.balances} BALANCE · ${s.otp} OTP SKIPPED · ${s.unmatched} UNREAD OF ${s.scanned}"
+            } catch (e:kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
                 "IMPORT FAILED: ${e.message ?: e.javaClass.simpleName}"
             } finally {
@@ -176,10 +210,42 @@ class MainVm(app: Application) : AndroidViewModel(app) {
 
     // ---------- entries ----------
 
-    fun save(t: TxnEntity, remember: Boolean) = viewModelScope.launch { ledger.save(t, remember) }
-    fun delete(t: TxnEntity) = viewModelScope.launch { ledger.delete(t) }
-    fun addManual(a: Account, d: Direction, amount: Long, category: String, note: String) =
-        viewModelScope.launch { ledger.addManual(a, d, amount, category, note) }
+    var actionError by mutableStateOf<String?>(null); private set
+    var busy by mutableStateOf(false); private set
+    fun clearError(){actionError=null}
+    private suspend fun action(block:suspend()->Unit):Boolean {
+        if(busy) return false
+        busy=true;actionError=null
+        return try { block();ledger.checkAlerts();true }
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(e:Exception){actionError=if(e is IllegalArgumentException) e.message else "Couldn't save this change. Please try again.";false}
+        finally{busy=false}
+    }
+    suspend fun loadEntry(id:Long):TxnEntity? = c.dao.txnById(id)
+    suspend fun statementDescriptions(t:TxnEntity)=statementRepo.descriptions(t)
+    suspend fun saveEntry(t:TxnEntity,remember:Boolean)=action{ledger.save(t,remember)}
+    suspend fun deleteEntry(t:TxnEntity)=action{ledger.delete(t)}
+    suspend fun createEntry(a:Account,d:Direction,amount:Long,category:String,note:String)=action{ledger.addManual(a,d,amount,category,note)}
+    suspend fun saveDueEntry(d:DueEntity)=action{duesRepo.save(d)}
+    suspend fun payDue(d:DueEntity)=action{duesRepo.markPaid(d)}
+    suspend fun stopDueEntry(d:DueEntity)=action{duesRepo.stop(d)}
+    fun setBalance(a:Account,amount:Long)=viewModelScope.launch { action{ledger.setBalance(a,amount)} }
+    fun acceptSms(u:app.dotledger.data.UnmatchedEntity)=viewModelScope.launch {action{ledger.acceptSmsConflict(u)}}
+    fun resumeTracking()=viewModelScope.launch { action{ledger.resumeTracking()} }
+    private var backupSecret:CharArray?=null
+    fun stageBackup(password:String){backupSecret?.fill('\u0000');backupSecret=password.toCharArray()}
+    fun finishBackup(uri:Uri?,restore:Boolean) {
+        val password=backupSecret;backupSecret=null
+        if(uri==null||password==null){password?.fill('\u0000');if(uri!=null)actionError="The backup password was cleared. Please start again.";return}
+        viewModelScope.launch {
+            action {
+                if(restore) { closeStatement();val n=c.backups.restore(getApplication<Application>().contentResolver,uri,password);_lowLimits.value=readLimits();DuesWidget.refresh(getApplication());importMsg="Restored $n records" }
+                else { c.backups.export(getApplication<Application>().contentResolver,uri,password);importMsg="Encrypted backup saved" }
+            }
+            password.fill('\u0000')
+        }
+    }
+    override fun onCleared(){backupSecret?.fill('\u0000');super.onCleared()}
 
     fun exportCsv(uri: Uri) = viewModelScope.launch {
         importMsg = runCatching { "EXPORTED ${ledger.exportCsv(getApplication<Application>().contentResolver, uri)} ROWS" }
@@ -187,8 +253,10 @@ class MainVm(app: Application) : AndroidViewModel(app) {
     }
 
     fun eraseAll() = viewModelScope.launch {
-        ledger.eraseAll()
-        importMsg = "ALL DATA ERASED"
+        closeStatement()
+        importJob?.cancel();importJob?.join()
+        refreshJob?.cancel();refreshJob?.join()
+        action { ledger.eraseAll();importMsg="Data erased. SMS tracking is paused; resume it when ready." }
     }
 
     fun setTheme(mode: String) {
@@ -197,10 +265,6 @@ class MainVm(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- dues ----------
-
-    fun saveDue(d: DueEntity) = viewModelScope.launch { duesRepo.save(d) }
-    fun markDuePaid(d: DueEntity) = viewModelScope.launch { duesRepo.markPaid(d) }
-    fun stopDue(d: DueEntity) = viewModelScope.launch { duesRepo.stop(d) }
 
     // ---------- statement upload ----------
 
@@ -213,30 +277,40 @@ class MainVm(app: Application) : AndroidViewModel(app) {
     }
 
     var stmt by mutableStateOf<Stmt?>(null); private set
+    var statementBusy by mutableStateOf(false); private set
+    var statementNotice by mutableStateOf<String?>(null); private set
 
-    fun closeStatement() {
-        stmt = null
-    }
+    private var statementJob:kotlinx.coroutines.Job?=null
+    private var statementRequest=0
+    fun closeStatement() { statementRequest++;statementJob?.cancel();stmt=null }
 
     fun openStatement(uri: Uri, password: String? = null) {
-        stmt = Stmt.Reading
-        viewModelScope.launch {
-            stmt = when (val r = statementRepo.read(getApplication<Application>().contentResolver, uri, password)) {
+        statementJob?.cancel();val request=++statementRequest
+        stmt = Stmt.Reading;statementNotice=null
+        statementJob=viewModelScope.launch {
+            val result = when (val r = statementRepo.read(getApplication<Application>().contentResolver, uri, password)) {
                 StatementRepository.ReadResult.NeedsPassword -> Stmt.NeedPassword(uri, wrong = password != null)
                 is StatementRepository.ReadResult.Failed -> Stmt.Error(r.reason)
                 is StatementRepository.ReadResult.Ok -> {
                     val account = StatementParser.detectAccount(r.text)
-                    if (account == null) Stmt.PickAccount(r.text) else reconcile(account, r.text)
+                    if (account == null) Stmt.PickAccount(r.text) else safeReconcile(account, r.text)
                 }
             }
+            if(request==statementRequest) stmt=result
         }
     }
 
     fun chooseStatementAccount(a: Account) {
         val pick = stmt as? Stmt.PickAccount ?: return
+        statementJob?.cancel();val request=++statementRequest
         stmt = Stmt.Reading
-        viewModelScope.launch { stmt = reconcile(a, pick.text) }
+        statementJob=viewModelScope.launch { val result=safeReconcile(a,pick.text);if(request==statementRequest)stmt=result }
     }
+
+    private suspend fun safeReconcile(a: Account, text: String): Stmt = try {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { reconcile(a, text) }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e
+    } catch (e: Exception) { Stmt.Error(e.message ?: "Could not reconcile this statement") }
 
     private suspend fun reconcile(a: Account, text: String): Stmt {
         val statement = StatementParser.parse(text, a)
@@ -245,19 +319,46 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         return Stmt.Result(a, statement, statementRepo.reconcile(a, statement), appBalance)
     }
 
-    fun addMissing(a: Account, rows: List<StmtRow>) = viewModelScope.launch {
-        statementRepo.addMissing(a, rows)
-        (stmt as? Stmt.Result)?.let { s ->
-            val recon = s.recon.copy(matched = s.recon.matched + rows.size, missing = s.recon.missing - rows.toSet())
-            stmt = s.copy(recon = recon)
-        }
+    fun addMissing(a:Account,rows:List<StmtRow>)=viewModelScope.launch {
+        val current=stmt as? Stmt.Result ?: return@launch
+        if(statementBusy || busy){statementNotice="An update is running. Try again shortly.";return@launch}
+        if(rows.isEmpty()){statementNotice="No importable rows selected";return@launch}
+        val request=statementRequest;statementBusy=true;statementNotice=null
+        try {
+            val ok=action {
+                val imported=statementRepo.addMissing(a,rows)
+                val reviewed=statementRepo.review(a,current.statement.months)
+                if(request==statementRequest) {
+                    stmt=current.copy(recon=reviewed.copy(added=current.recon.added+imported.added))
+                    statementNotice=when {
+                        imported.skipped>0 -> "Added ${imported.added} · ${imported.skipped} already recorded. Remaining rows need review."
+                        imported.added>0 -> "Added ${imported.added} ${if(imported.added==1) "entry" else "entries"}"
+                        else -> "No new entries. The selected rows are already recorded."
+                    }
+                }
+            }
+            if(!ok&&request==statementRequest)statementNotice=actionError ?: "Couldn't add these rows. Please retry."
+        } finally {statementBusy=false}
+    }
+    fun resolveConflict(a:Account,conflict:app.dotledger.statement.Discrepancy)=viewModelScope.launch {
+        val current=stmt as? Stmt.Result ?: return@launch
+        if(statementBusy||busy)return@launch
+        val request=statementRequest;statementBusy=true;statementNotice=null
+        try {
+            val ok=action {
+                statementRepo.resolve(a,conflict)
+                val reviewed=statementRepo.review(a,current.statement.months)
+                if(request==statementRequest){stmt=current.copy(recon=reviewed.copy(added=current.recon.added));statementNotice="Statement values applied"}
+            }
+            if(!ok&&request==statementRequest)statementNotice=actionError ?: "Couldn't apply this change"
+        } finally{statementBusy=false}
     }
 
     private companion object {
         const val DAY_MS = 24 * 60 * 60 * 1000L
 
         /** Bump when stored data needs a rebuild after an update. */
-        const val DATA_VERSION = 6
+        const val DATA_VERSION = 8
         const val UPGRADE_IMPORT_DAYS = 365L
     }
 }

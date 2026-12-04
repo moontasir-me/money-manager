@@ -15,8 +15,6 @@ import app.dotledger.sms.SmsTime
 import app.dotledger.sms.TxnTag
 import app.dotledger.widget.DuesWidget
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
@@ -33,8 +31,10 @@ class LedgerRepository(
     private val dao: LedgerDao,
     private val prefs: Prefs,
     private val dues: DuesRepository,
+    private val mutations: Mutations,
 ) {
-    private val lock = Mutex()
+
+    var onLedgerChanged: suspend () -> Unit = {}
 
     /** The same SMS from the live receiver and the inbox import must produce the same key. */
     private fun keyFor(account: Account, body: String) =
@@ -44,9 +44,13 @@ class LedgerRepository(
      * Parses and stores one SMS. Duplicates are ignored, OTPs are dropped without a trace.
      * [receivedAt] is when the phone got it; [live] means it just arrived, so confirmation notifications are shown.
      */
-    suspend fun ingest(sender: String, body: String, receivedAt: Long, live: Boolean = false): Outcome {
-        val outcome = lock.withLock { ingestLocked(sender, body, receivedAt, live) }
-        if (outcome == Outcome.ADDED || outcome == Outcome.DUE) DuesWidget.refresh(context)
+    suspend fun ingest(sender: String, body: String, receivedAt: Long, live: Boolean = false, expectedGeneration: Long? = null): Outcome {
+        val outcome = mutations.run {
+            if (!prefs.trackingEnabled || receivedAt < prefs.trackingSince || (expectedGeneration != null && expectedGeneration != prefs.generation)) Outcome.IGNORED
+            else ingestLocked(sender, body, receivedAt, live)
+        }
+        if (live && (outcome == Outcome.ADDED || outcome == Outcome.DUE)) DuesWidget.refresh(context)
+        if(live && outcome in setOf(Outcome.ADDED,Outcome.BALANCE,Outcome.DUE)) {onLedgerChanged();checkAlerts()}
         return outcome
     }
 
@@ -54,11 +58,13 @@ class LedgerRepository(
         // When it happened (written in the SMS) orders entries and balances; when it arrived is kept too.
         val timestamp = SmsTime.eventTime(body, receivedAt)
         // A DPS provider's own SMS (IDLC installment / maturity), recognised by content whatever the sender.
-        val dps = if (SmsParser.isOtp(body)) null else DpsSms.parse(body)
+        val dps = if (SmsParser.isOtp(body)) null else DpsSms.parse(body)?.takeIf { DpsSms.trustedSender(sender, it.provider) }
         if (dps != null) {
-            val key = "dps:" + Util.sha1(body.replace(WHITESPACE, " ").trim())
+            val prefix = "dps:" + Util.sha1(body.replace(WHITESPACE, " ").trim())
+            if (dao.dpsEvents().any { it.dedupeKey.startsWith(prefix) && kotlin.math.abs(it.timestamp - timestamp) <= 120000 }) return Outcome.DUPLICATE
+            val key = "$prefix:$receivedAt"
             if (!dues.addDpsEvent(dps, key, timestamp)) return Outcome.DUPLICATE
-            dues.onDpsActivity(dps.provider, dao.allTxns(), live)
+            if(live) dues.onDpsActivity(dps.provider, dao.allTxns(), true)
             return Outcome.DUE
         }
         return when (val r = SmsParser.parse(sender, body, prefs.senderMap())) {
@@ -100,20 +106,37 @@ class LedgerRepository(
             }
 
             is ParseResult.Transaction -> {
-                val key = keyFor(r.account, body)
-                dao.deleteUnmatched("u:$key")
+                val baseKey = keyFor(r.account, body)
+                if (r.trxId == null && dao.nearMessage(baseKey, receivedAt - 120000, receivedAt + 120000) != null) return Outcome.DUPLICATE
+                val key = if (r.trxId == null) "$baseKey:$receivedAt" else baseKey
+                dao.deleteUnmatched("u:$baseKey")
                 val category = Categorizer.categorize(r.account, r.direction, body, r.counterparty, rules(), r.tag)
                 // Already added from a statement (same TrxID)? Upgrade that row with the SMS details.
-                val fromStatement = r.trxId?.let { dao.txnByTrxId(r.account.name, it) }?.takeIf { it.source == TxnSource.STATEMENT }
+                if (dao.txnByKey(key) != null) return Outcome.DUPLICATE
+                val sameReference = r.trxId?.let { dao.txnByTrxId(r.account.name, it) }
+                    ?.takeIf { it.direction == r.direction.name }
+                if (sameReference != null && (sameReference.deleted || sameReference.source != TxnSource.STATEMENT)) return Outcome.DUPLICATE
+                val fromStatement = sameReference ?: r.balance?.let { balance ->
+                    dao.statementCandidates(r.account.name,timestamp-3*86400000L,timestamp+3*86400000L)
+                        .filter{it.direction==r.direction.name&&it.amount==r.amount&&it.balanceAfter==balance&&
+                            (it.fee==r.fee||it.fee==0L)&&(it.trxId==null||r.trxId==null)}.singleOrNull()
+                }
+                if(fromStatement?.deleted==true)return Outcome.DUPLICATE
                 if (fromStatement != null) {
+                    if (fromStatement.amount != r.amount || fromStatement.fee>0 && fromStatement.fee!=r.fee) {
+                        dao.insertUnmatched(UnmatchedEntity(account=r.account.name,sender=sender,body=body,timestamp=timestamp,dedupeKey="conflict:$key",reason="SMS and statement amounts differ. Choose which source to use."))
+                        return Outcome.UNMATCHED
+                    }
+                    mergeSeparateFee(r.account,r.fee,timestamp,fromStatement.id)
                     dao.updateTxn(
                         fromStatement.copy(
+                            amount = r.amount, direction = r.direction.name, dedupeKey = key, trxId=r.trxId ?: fromStatement.trxId,
                             fee = r.fee, balanceAfter = r.balance, counterparty = r.counterparty ?: fromStatement.counterparty,
                             category = if (fromStatement.categoryLocked) fromStatement.category else category,
                             timestamp = timestamp, receivedAt = receivedAt, source = TxnSource.SMS, sender = sender, body = body,
                         ),
                     )
-                    r.balance?.let { addBalance(r.account, it, timestamp, "t:$key") }
+                    r.balance?.let { addBalance(r.account, it, timestamp, "t:$key", txnId = fromStatement.id) }
                     return Outcome.ADDED
                 }
                 val id = dao.insertTxn(
@@ -127,8 +150,8 @@ class LedgerRepository(
                 if (id == -1L) {
                     Outcome.DUPLICATE
                 } else {
-                    r.balance?.let { addBalance(r.account, it, timestamp, "t:$key") }
-                    when (r.tag) {
+                    r.balance?.let { addBalance(r.account, it, timestamp, "t:$key", txnId = id) }
+                    if(live) when (r.tag) {
                         TxnTag.DPS -> dues.onDpsActivity(DpsSms.providerOf(r.counterparty ?: "DPS"), dao.allTxns(), live)
                         TxnTag.LOAN_REPAY -> dues.recordLoanRepayment(r.amount, timestamp, live)
                         TxnTag.LOAN_IN, null -> Unit
@@ -139,6 +162,27 @@ class LedgerRepository(
         }
     }
 
+    private suspend fun mergeSeparateFee(account:Account,fee:Long,time:Long,except:Long) {
+        if(fee<=0) return
+        val candidates=dao.allTxns().filter { it.id!=except && it.account==account.name && it.source==TxnSource.STATEMENT && it.direction=="OUT" && it.amount==fee && it.fee==0L &&
+            Util.dateOf(it.timestamp)==Util.dateOf(time) && Regex("(?i)fee|charge|commission").containsMatchIn(it.body.orEmpty()) }
+        candidates.singleOrNull()?.let { dao.softDelete(it.id);dao.deleteTxnBalances(it.id) }
+    }
+    suspend fun acceptSmsConflict(u:UnmatchedEntity) = mutations.run {
+        val r=SmsParser.parse(u.sender,u.body,prefs.senderMap()) as? ParseResult.Transaction ?: error("This message cannot be read")
+        val old=r.trxId?.let{dao.txnByTrxId(r.account.name,it)} ?: error("Original entry is no longer present")
+        require(!old.deleted) { "The original entry was deleted" }
+        dao.deleteBalance("t:${old.dedupeKey}");dao.deleteTxnBalances(old.id)
+        val key=keyFor(r.account,u.body)
+        mergeSeparateFee(r.account,r.fee,u.timestamp,old.id)
+        dao.updateTxn(old.copy(amount=r.amount,fee=r.fee,direction=r.direction.name,balanceAfter=r.balance,body=u.body,sender=u.sender,source=TxnSource.SMS,
+            dedupeKey=key,timestamp=u.timestamp,receivedAt=u.timestamp))
+        r.balance?.let{addBalance(r.account,it,u.timestamp,"t:$key",txnId=old.id)}
+        dao.deleteBalance("stmt:${old.account}:${java.time.YearMonth.from(Util.dateOf(old.timestamp))}")
+        dao.deleteUnmatched(u.dedupeKey)
+        rebuild()
+    }
+
     private suspend fun rules(): Map<String, String> = dao.rules().associate { it.keyword to it.category }
 
     /**
@@ -147,7 +191,7 @@ class LedgerRepository(
      * categories are kept.
      */
     suspend fun rebuild() {
-        lock.withLock {
+        mutations.run {
             val rules = rules()
             val senders = prefs.senderMap()
             val changed = mutableListOf<TxnEntity>()
@@ -172,6 +216,10 @@ class LedgerRepository(
                                 if (time != t.timestamp) dao.retimeBalance("t:" + t.dedupeKey, time)
                             }
                         }
+                        is ParseResult.Unmatched -> if (SmsParser.isNonCompleted(body)) {
+                            dao.softDelete(t.id)
+                            dao.deleteBalance("t:" + t.dedupeKey)
+                        }
                         else -> Unit
                     }
                     TxnSource.STATEMENT -> if (!t.categoryLocked) {
@@ -190,6 +238,7 @@ class LedgerRepository(
 
             dues.rebuild(dao.allTxns())
         }
+        onLedgerChanged()
         DuesWidget.refresh(context)
     }
 
@@ -197,18 +246,20 @@ class LedgerRepository(
 
     /** Reads past SMS from the inbox, oldest first. Safe to repeat. */
     suspend fun importInbox(resolver: ContentResolver, sinceMs: Long, onProgress: (Int) -> Unit): ImportStats =
-        withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) { mutations.run {
+            val generation = prefs.generation
             var scanned = 0
             var added = 0
             var balances = 0
             var otp = 0
             var unmatched = 0
-            resolver.query(
+            val cursor = resolver.query(
                 Telephony.Sms.Inbox.CONTENT_URI,
                 arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
                 "${Telephony.Sms.DATE} >= ?", arrayOf(sinceMs.toString()),
                 "${Telephony.Sms.DATE} ASC",
-            )?.use { c ->
+            ) ?: throw IllegalStateException("SMS inbox unavailable")
+            cursor.use { c ->
                 val iAddress = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
                 val iBody = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
                 val iDate = c.getColumnIndexOrThrow(Telephony.Sms.DATE)
@@ -216,7 +267,7 @@ class LedgerRepository(
                     scanned++
                     val address = c.getString(iAddress) ?: continue
                     val body = c.getString(iBody) ?: continue
-                    when (ingest(address, body, c.getLong(iDate))) {
+                    when (ingest(address, body, c.getLong(iDate), expectedGeneration = generation)) {
                         Outcome.ADDED -> added++
                         Outcome.BALANCE, Outcome.DUE -> balances++
                         Outcome.OTP -> otp++
@@ -227,18 +278,21 @@ class LedgerRepository(
                 }
             }
             ImportStats(scanned, added, balances, otp, unmatched)
-        }
+        } }
 
     /**
      * Catches SMS the live receiver missed (battery savers can block it): re-reads the inbox from
      * a little before the last sync. Cheap, because known messages are skipped as duplicates.
      */
     suspend fun syncRecent(resolver: ContentResolver): ImportStats {
+        if (!prefs.trackingEnabled) return ImportStats(0,0,0,0,0)
         val now = System.currentTimeMillis()
+        val generation = prefs.generation
         val last = prefs.lastSyncAt
         val since = if (last > 0) last - SYNC_OVERLAP_MS else now - FIRST_SYNC_MS
         val stats = importInbox(resolver, since) {}
-        prefs.lastSyncAt = now
+        if(stats.added>0 || stats.balances>0) rebuild()
+        if (generation == prefs.generation) prefs.lastSyncAt = now
         return stats
     }
 
@@ -255,11 +309,28 @@ class LedgerRepository(
         return recovered
     }
 
-    suspend fun addBalance(account: Account, amount: Long, timestamp: Long, key: String) {
-        dao.insertBalance(BalanceEntity(account = account.name, amount = amount, timestamp = timestamp, dedupeKey = key))
+    suspend fun addBalance(account: Account, amount: Long, timestamp: Long, key: String, kind: String = if (key.startsWith("ussd:")) "USSD" else "SMS", txnId: Long? = null) = mutations.run {
+        val old = dao.balanceByKey(key)
+        dao.upsertBalance(BalanceEntity(id = old?.id ?: 0, account = account.name, amount = amount, timestamp = timestamp, dedupeKey = key, kind = kind, txnId = txnId))
+    }
+    suspend fun setBalance(account: Account, amount: Long) = mutations.run {
+        val anchor=dao.includingDeleted().maxOfOrNull{it.id} ?: 0L
+        addBalance(account, amount, System.currentTimeMillis(), "manual:${account.name}:${System.nanoTime()}", "MANUAL", anchor)
+    }
+    suspend fun resumeTracking(history: Boolean = false) = mutations.run { prefs.trackingEnabled = true; prefs.trackingSince = if(history) 0 else System.currentTimeMillis(); prefs.lastSyncAt = System.currentTimeMillis() }
+    suspend fun checkAlerts() = mutations.run {
+        val txns=dao.allTxns();val balances=dao.allBalances()
+        for(a in Account.entries) {
+            val amount=Accounting.balance(a,txns,balances).amount ?: continue
+            val limit=prefs.lowLimit(a)
+            if(limit<=0 || amount>=limit) prefs.setLowNotified(a,false)
+            else if(!prefs.lowNotified(a) && app.dotledger.notify.Notifier.lowBalance(context,a,amount,limit)) prefs.setLowNotified(a,true)
+        }
     }
 
-    suspend fun addManual(account: Account, direction: Direction, amount: Long, category: String, note: String?) {
+
+
+    suspend fun addManual(account: Account, direction: Direction, amount: Long, category: String, note: String?) = mutations.run {
         val text = note?.ifBlank { null }
         dao.insertTxn(
             TxnEntity(
@@ -268,27 +339,40 @@ class LedgerRepository(
                 source = TxnSource.MANUAL, dedupeKey = "m:${System.nanoTime()}:$amount",
             ),
         )
+        onLedgerChanged()
     }
 
     /** Saves edits from the user; their category is locked against rebuilds. */
-    suspend fun save(t: TxnEntity, rememberRule: Boolean) {
-        dao.updateTxn(t.copy(categoryLocked = true))
+    suspend fun save(t: TxnEntity, rememberRule: Boolean) = mutations.run {
+        val current=dao.txnById(t.id) ?: error("Entry no longer exists")
+        require(!current.deleted) { "This entry was deleted" }
+        dao.updateTxn(current.copy(category=t.category,note=t.note,categoryLocked = true))
         val counterparty = t.counterparty?.trim()?.lowercase()
         if (rememberRule && !counterparty.isNullOrEmpty()) {
             dao.upsertRule(RuleEntity(counterparty, t.category))
             dao.recategorize(counterparty, t.category)
         }
+        rebuild()
     }
 
     /** Soft delete, so a later re-import never brings the entry back. */
     suspend fun delete(t: TxnEntity) {
-        dao.softDelete(t.id)
-        dao.deleteBalance("t:" + t.dedupeKey)
+        mutations.run {
+            dao.softDelete(t.id)
+            dao.deleteTxnBalances(t.id)
+            dao.deleteBalance("t:" + t.dedupeKey)
+        }
+        rebuild()
     }
 
-    suspend fun clearUnmatched() = dao.clearUnmatched()
+    suspend fun clearUnmatched() = mutations.run { dao.clearUnmatched() }
 
-    suspend fun eraseAll() {
+    suspend fun eraseAll() = mutations.run {
+        prefs.generation += 1
+        prefs.trackingEnabled = false
+        prefs.trackingSince = System.currentTimeMillis()
+        dao.clearRestoreJournal()
+        dao.clearLines()
         dao.clearTxns()
         dao.clearBalances()
         dao.clearUnmatched()
@@ -302,15 +386,15 @@ class LedgerRepository(
     suspend fun exportCsv(resolver: ContentResolver, uri: Uri): Int = withContext(Dispatchers.IO) {
         val rows = dao.allTxns()
         val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
-        fun esc(s: String?) = "\"" + (s ?: "").replace("\"", "\"\"") + "\""
-        fun tk(p: Long) = "%d.%02d".format(p / 100, p % 100)
-        resolver.openOutputStream(uri)?.bufferedWriter()?.use { w ->
+        fun esc(s: String?) = Csv.cell(s)
+        fun tk(p: Long) = java.math.BigDecimal.valueOf(p, 2).toPlainString()
+        (resolver.openOutputStream(uri, "wt") ?: error("Could not open export destination")).bufferedWriter(Charsets.UTF_8).use { w ->
             w.write("date,account,direction,amount,fee,balance_after,category,counterparty,trx_id,note,source\n")
             for (t in rows) {
                 val cells = listOf(
                     fmt.format(Instant.ofEpochMilli(t.timestamp)), t.account, t.direction, tk(t.amount), tk(t.fee),
-                    t.balanceAfter?.let(::tk).orEmpty(), esc(t.category), esc(t.counterparty), t.trxId.orEmpty(),
-                    esc(t.note), t.source,
+                    t.balanceAfter?.let(::tk).orEmpty(), esc(t.category), esc(t.counterparty), esc(t.trxId),
+                    esc(t.note), esc(t.source),
                 )
                 w.write(cells.joinToString(",") + "\n")
             }

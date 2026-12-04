@@ -69,7 +69,7 @@ class LedgerMathTest {
 
     @Test fun ownTransfersArePaired() {
         val t = listOf(
-            txn(1, Account.EBL, Direction.OUT, 1_500_000, 10 * day, "Sent"),
+            txn(1, Account.EBL, Direction.OUT, 1_500_000, 10 * day, Categories.SELF_TRANSFER),
             txn(2, Account.DBBL, Direction.IN, 1_500_000, 10 * day + 3_600_000, "Received"),
             txn(3, Account.BKASH, Direction.OUT, 50_000, 10 * day, "Sent"),            // no partner
             txn(4, Account.EBL, Direction.IN, 1_500_000, 13 * day, "Received"),       // too late
@@ -77,6 +77,15 @@ class LedgerMathTest {
             txn(6, Account.BKASH, Direction.IN, 20_000, 2 * day, "Received"),          // partner is locked
         )
         assertEquals(setOf(1L, 2L), TransferPairing.selfTransferIds(t))
+    }
+
+    @Test fun unrelatedEqualAmountsAreNotHiddenAsTransfers() {
+        assertTrue(TransferPairing.selfTransferIds(listOf(
+            txn(1, Account.EBL, Direction.OUT, 50000, day, "Shopping"),
+            txn(2, Account.DBBL, Direction.IN, 50000, day, "Salary"),
+            txn(3, Account.BKASH, Direction.OUT, 30000, day, "Sent"),
+            txn(4, Account.EBL, Direction.IN, 30000, day, "Received"),
+        )).isEmpty())
     }
 
     @Test fun loanAndDpsAreNeverPaired() {

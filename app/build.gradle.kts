@@ -20,9 +20,10 @@ android {
     defaultConfig {
         applicationId = "app.dotledger"
         minSdk = 26
+        testInstrumentationRunner = "app.dotledger.AuditInstrumentation"
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.9"
+        versionCode = 17
+        versionName = "1.16"
     }
 
     signingConfigs {
@@ -51,6 +52,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
     buildFeatures { compose = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
@@ -73,3 +75,5 @@ dependencies {
 
     testImplementation(libs.junit)
 }
+
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }

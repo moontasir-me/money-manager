@@ -15,6 +15,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,11 +40,12 @@ fun MonthsCard(txns: List<TxnEntity>, selected: YearMonth, onSelect: (YearMonth)
     val c = N.c
     val now = YearMonth.now()
     val months = remember(now) { (11 downTo 0).map { now.minusMonths(it.toLong()) } }
-    val sums = remember(txns) {
-        val byMonth = txns.filter { it.counted() }.groupBy { it.month() }
+    val sums = rememberCalculated(txns,now) {
+        val byMonth = txns.groupBy { it.month() }
         months.map { m -> summarize(byMonth[m].orEmpty()) }
     }
-    val year = remember(txns) { summarize(txns.filter { it.month().year == now.year }) }
+    if(sums==null) return
+    val year = rememberCalculated(txns,now) { summarize(txns.filter { it.month().year == now.year }) } ?: return
     val inColor = c.text
     val outColor = c.red
     val off = c.faint
@@ -57,7 +62,10 @@ fun MonthsCard(txns: List<TxnEntity>, selected: YearMonth, onSelect: (YearMonth)
         Spacer(Modifier.height(18.dp))
         val rows = 12
         Canvas(
-            Modifier.fillMaxWidth().height(140.dp).pointerInput(months) {
+            Modifier.fillMaxWidth().height(140.dp).semantics {
+                contentDescription=months.mapIndexed { i,m -> "${Fmt.monthLabel(m)}: in ${Fmt.money(sums[i].income)}, out ${Fmt.money(sums[i].spent)}" }.joinToString(". ")
+                customActions=months.map { m -> CustomAccessibilityAction("Open ${Fmt.monthLabel(m)}"){onSelect(m);true} }
+            }.pointerInput(months) {
                 detectTapGestures { p ->
                     val i = (p.x / (size.width / months.size)).toInt().coerceIn(0, months.lastIndex)
                     onSelect(months[i])
@@ -117,11 +125,11 @@ fun MonthsCard(txns: List<TxnEntity>, selected: YearMonth, onSelect: (YearMonth)
 @Composable
 fun BalanceTrendCard(all: List<BalanceEntity>) {
     val c = N.c
-    val points = remember(all) {
+    val points = rememberCalculated(all) {
         val zone = ZoneId.systemDefault()
         val accounts = setOf(Account.BKASH.name, Account.EBL.name, Account.DBBL.name)
         val rows = all.filter { it.account in accounts }.sortedBy { it.timestamp }
-        if (rows.isEmpty()) return@remember emptyList<Long>()
+        if (rows.isEmpty()) return@rememberCalculated emptyList<Long>()
         val today = LocalDate.now()
         val start = today.minusDays(89)
         val latest = HashMap<String, Long>()
@@ -138,7 +146,7 @@ fun BalanceTrendCard(all: List<BalanceEntity>) {
             latest.values.sum()
         }
     }
-    if (points.isEmpty()) return
+    if (points.isNullOrEmpty()) return
 
     val cols = 30          // three days per column
     val rows = 8
@@ -166,7 +174,7 @@ fun BalanceTrendCard(all: List<BalanceEntity>) {
         Spacer(Modifier.height(16.dp))
         Row {
             // Filled dot columns: the top dot marks the value, today is red.
-            Canvas(Modifier.weight(1f).height(96.dp)) {
+            Canvas(Modifier.weight(1f).height(96.dp).semantics { contentDescription="90 day recorded balance trend. Current ${Fmt.money(points.last())}; change ${Fmt.money(change)}; low ${Fmt.money(low)}; high ${Fmt.money(high)}" }) {
                 val step = size.width / cols
                 val rowStep = size.height / rows
                 val r = minOf(step, rowStep) * 0.32f

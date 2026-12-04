@@ -7,8 +7,12 @@ class AppContainer(context: Context) {
     private val app = context.applicationContext
 
     val prefs = Prefs(app)
-    val dao: LedgerDao = AppDatabase.create(app).dao()
-    val dues = DuesRepository(app, dao)
-    val ledger = LedgerRepository(app, dao, prefs, dues)
-    val statements = StatementRepository(app, dao, prefs, ledger)
+    val database = AppDatabase.create(app)
+    val dao: LedgerDao = database.dao()
+    val mutations = Mutations(database)
+    val dues = DuesRepository(app, dao, mutations)
+    val ledger = LedgerRepository(app, dao, prefs, dues, mutations)
+    val backups = BackupRepository(database, prefs, mutations)
+    val statements = StatementRepository(app, dao, prefs, ledger, mutations)
+    init { runCatching { backups.completePendingRestore() }; ledger.onLedgerChanged = { statements.refreshStored() } }
 }

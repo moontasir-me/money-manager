@@ -14,11 +14,11 @@ class Prefs(context: Context) {
             Account.BKASH to 500_00L, Account.PHONE to 20_00L, Account.EBL to 5_000_00L, Account.DBBL to 5_000_00L,
         )
 
-        /** Comma separated. Matching ignores case/spaces; 3+ letter keys also match as a prefix. */
+        /** Comma separated. Matching ignores case/separators; separated labels and verified DBBL number variants are supported. */
         val DEFAULT_SENDERS = mapOf(
             Account.BKASH to "bKash",
             Account.EBL to "EBL",
-            Account.DBBL to "DBBL, 16216",
+            Account.DBBL to "DBBL, 16216, 01841-016216, +8801841016216",
             Account.PHONE to "GP, Grameenphone, Robi, Airtel, Banglalink, BL, Teletalk, Telecharge, 121",
         )
     }
@@ -45,13 +45,9 @@ class Prefs(context: Context) {
         get() = sp.getInt("sim_sub", -1)
         set(v) = sp.edit().putInt("sim_sub", v).apply()
 
-    var lastUssd: String
-        get() = sp.getString("last_ussd", "") ?: ""
-        set(v) = sp.edit().putString("last_ussd", v).apply()
-
     /** Below this (paisa) the account shows red. */
     fun lowLimit(a: Account): Long = sp.getLong("low_${a.name}", DEFAULT_LOW[a] ?: 0L)
-    fun setLowLimit(a: Account, paisa: Long) = sp.edit().putLong("low_${a.name}", paisa).apply()
+    fun setLowLimit(a: Account, paisa: Long) { require(paisa in 0..app.dotledger.model.Money.MAX_PAISA); sp.edit().putLong("low_${a.name}", paisa).putBoolean("alerted_${a.name}",false).apply() }
 
     /** First name used to greet the user; stays on the device. */
     private val _userName = MutableStateFlow(sp.getString("user_name", "Tanim") ?: "Tanim")
@@ -80,6 +76,35 @@ class Prefs(context: Context) {
     var rebuiltFor: Int
         get() = sp.getInt("rebuilt_for", 0)
         set(v) = sp.edit().putInt("rebuilt_for", v).apply()
+
+    private val _tracking = MutableStateFlow(sp.getBoolean("tracking_enabled", true))
+    val tracking: StateFlow<Boolean> = _tracking
+    var trackingEnabled: Boolean
+        get() = _tracking.value
+        set(v) { sp.edit().putBoolean("tracking_enabled", v).commit(); _tracking.value = v }
+    var trackingSince: Long
+        get() = sp.getLong("tracking_since",0)
+        set(v) { sp.edit().putLong("tracking_since",v).commit() }
+    var generation: Long
+        get() = sp.getLong("generation", 0)
+        set(v) { sp.edit().putLong("generation", v).commit() }
+    fun lowNotified(a: Account) = sp.getBoolean("alerted_${a.name}", false)
+    fun setLowNotified(a: Account, value: Boolean) { sp.edit().putBoolean("alerted_${a.name}", value).apply() }
+    fun exportValues(): Map<String, Any?> = sp.all.filterKeys { it != "generation" }
+    fun replaceValues(values: Map<String, Any?>) {
+        val gen = generation
+        val edit = sp.edit().clear().putLong("generation", gen)
+        for ((key, value) in values) when (value) {
+            is String -> edit.putString(key,value)
+            is Boolean -> edit.putBoolean(key,value)
+            is Int -> edit.putInt(key,value)
+            is Long -> edit.putLong(key,value)
+        }
+        check(edit.commit()) { "Could not save preferences" }
+        _theme.value = sp.getString("theme", "system") ?: "system"
+        _userName.value = sp.getString("user_name", "") ?: ""
+        _tracking.value = sp.getBoolean("tracking_enabled", true)
+    }
 
     fun customCats(d: Direction): List<String> =
         (sp.getString("cats_${d.name}", "") ?: "").split('\n').filter { it.isNotBlank() }

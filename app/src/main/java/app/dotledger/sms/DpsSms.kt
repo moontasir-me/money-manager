@@ -1,6 +1,5 @@
 package app.dotledger.sms
 
-import java.math.RoundingMode
 
 /**
  * SMS sent by a DPS provider itself, e.g. IDLC:
@@ -23,7 +22,7 @@ object DpsSms {
             val accountTail: String?,
         ) : Event
 
-        data class Matured(override val provider: String, val amount: Long, override val weekly: Boolean?) : Event
+        data class Matured(override val provider: String, val amount: Long, override val weekly: Boolean?, val accountTail: String? = null) : Event
     }
 
     private const val MONEY = "([0-9][0-9,]*(?:\\.[0-9]{1,2})?)"
@@ -35,6 +34,13 @@ object DpsSms {
     )
     private val BALANCE = Regex("(?i)balance\\s+(?:is\\s+)?(?:BDT|Tk)\\.?\\s*$MONEY")
     private val MATURITY = Regex("(?i)maturity\\s+amount\\s+of\\s+(?:BDT|Tk)\\.?\\s*$MONEY\\s+against\\s+your\\s+$PLAN")
+
+    /** Provider notices must also come from that provider, not from a personal SMS sender. */
+    fun trustedSender(sender: String, provider: String): Boolean {
+        val name = sender.filter { it.isLetterOrDigit() }.uppercase()
+        val base = provider.uppercase()
+        return name in setOf(base, base + "FINANCE", base + "FINANCEPLC")
+    }
 
     fun parse(body: String): Event? {
         val text = body.replace(Regex("\\s+"), " ")
@@ -50,7 +56,8 @@ object DpsSms {
         }
         MATURITY.find(text)?.let { m ->
             val amount = paisa(m.groupValues[1]) ?: return null
-            return Event.Matured(m.groupValues[2].uppercase(), amount, frequency(m.groupValues[3]))
+            val tail = Regex("(?i)A/?C\\s*([0-9X*]+)").find(text)?.groupValues?.get(1)?.takeLast(4)
+            return Event.Matured(m.groupValues[2].uppercase(), amount, frequency(m.groupValues[3]), tail)
         }
         return null
     }
@@ -64,6 +71,5 @@ object DpsSms {
         else -> null
     }
 
-    private fun paisa(s: String): Long? =
-        s.replace(",", "").toBigDecimalOrNull()?.movePointRight(2)?.setScale(0, RoundingMode.HALF_UP)?.toLong()
+    private fun paisa(s: String): Long? = app.dotledger.model.Money.paisa(s)
 }

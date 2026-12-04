@@ -18,9 +18,11 @@ data class StmtRow(
     val time: LocalTime? = null,
     val trxId: String? = null,
     val fee: Long = 0,
+    val uncertain: Boolean = false,
+    val lineKey: String? = null,
 )
 
-data class Statement(val account: Account?, val rows: List<StmtRow>, val opening: Long?, val closing: Long?) {
+data class Statement(val account: Account?, val rows: List<StmtRow>, val opening: Long?, val closing: Long?, val coverageEnd: LocalDate? = null) {
     /** The month most rows fall in. */
     val month: YearMonth? get() = rows.groupingBy { YearMonth.from(it.date) }.eachCount().maxByOrNull { it.value }?.key
 
@@ -39,7 +41,7 @@ object StatementParser {
 
     private val MONEY = Regex("(?<![\\d.,])-?(?:\\d{1,3}(?:,\\d{2,3})+|\\d+)\\.\\d{2}(?!\\d)")
     private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-    private val D_MON_Y = Regex("(?i)\\b(\\d{1,2})[-/. ]([a-z]{3})[a-z]*[-/., ]+(\\d{2,4})\\b")
+    private val D_MON_Y = Regex("(?i)(?<!\\d)(\\d{1,2})[-/. ]?([a-z]{3})[a-z]*[-/., ]*(\\d{2,4})(?!\\d)")
     private val Y_M_D = Regex("\\b(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})\\b")
     private val D_M_Y = Regex("\\b(\\d{1,2})[-/.](\\d{1,2})[-/.](\\d{2,4})\\b")
     private val TIME = Regex("(?i)^\\s*(\\d{1,2}):(\\d{2})(?::(\\d{2}))?\\s*([AP]M)?\\b")
@@ -52,7 +54,7 @@ object StatementParser {
 
     /** Headers, summaries and page furniture: never transactions, never part of a description. */
     private val IGNORE = Regex(
-        "(?i)statement\\s+period|issue\\s+date|period\\s+from|open\\s+date|account\\s+(?:no|number)|customer\\s+id|" +
+        "(?i)statement\\s*period|issue\\s*date|period\\s*from|open\\s+date|account\\s+(?:no|number)|customer\\s+id|" +
             "user\\s+type|currency|branch\\s+code|product\\s+name|total\\s+(?:out|in|debits?|credits?)|overview|" +
             "page\\s*:?\\s*\\d+(?:\\s+of\\s+\\d+)?|www\\.|date\\s*&\\s*time|transaction\\s+(?:type|details)|" +
             "trn\\.?\\s*date|^\\s*descriptions?\\b|online\\s+statement|e-statement|head\\s+office|^\\s*\\d+\\s*$",
@@ -73,8 +75,11 @@ object StatementParser {
      */
     fun detectAccount(text: String): Account? {
         val t = text.lowercase()
+        val header=t.lineSequence().takeWhile{!Regex("trn\\.?\\s*date|^date(?:\\s|,|&)").containsMatchIn(it)}.joinToString("\n")
         return when {
-            "bkash statement" in t || "bkash account number" in t || "bkash.com" in t -> Account.BKASH
+            "bkash statement" in header || "bkash account number" in header || "bkash.com" in header -> Account.BKASH
+            "eastern bank" in header || Regex("\\bebl\\s+salary\\b|product\\s+name[^\n]*\\bebl\\b").containsMatchIn(header) -> Account.EBL
+            "dutch-bangla" in header || "dutch bangla" in header -> Account.DBBL
             "eastern bank" in t -> Account.EBL
             "dutch-bangla" in t || "dutch bangla" in t -> Account.DBBL
             Regex("\\bebl\\b").containsMatchIn(t) -> Account.EBL
@@ -84,7 +89,7 @@ object StatementParser {
         }
     }
 
-    private fun paisa(s: String): Long = s.replace(",", "").toBigDecimal().movePointRight(2).toLong()
+    private fun paisa(s: String): Long = requireNotNull(app.dotledger.model.Money.paisa(s, signed = true)) { "Statement amount is outside the supported range" }
 
     private data class Found(val date: LocalDate, val range: IntRange)
 
@@ -129,8 +134,28 @@ object StatementParser {
 
     private fun clean(s: String) = s.replace('_', ' ').replace(' ', ' ')
 
+    private fun coverage(text:String):LocalDate? {
+        val lines=text.lines();val found=mutableListOf<LocalDate>()
+        val boundary=Regex("(?i)issue\\s*date|^\\s*(?:page|currency|branch|customer|date\\b|trn\\.)")
+        for(i in lines.indices)if(Regex("(?i)statement\\s*period|period\\s*from").containsMatchIn(lines[i])) {
+            val period=mutableListOf<LocalDate>()
+            for(j in i until minOf(i+5,lines.size)) {
+                if(j>i && boundary.containsMatchIn(lines[j]))break
+                val line=lines[j].substringBefore(Regex("(?i)issue\\s*date").find(lines[j])?.value ?: "\u0000")
+                D_MON_Y.findAll(line).mapNotNullTo(period){m->date(m.groupValues[3],MONTHS.indexOf(m.groupValues[2].lowercase().take(3))+1,m.groupValues[1])}
+                D_M_Y.findAll(line).mapNotNullTo(period){m->date(m.groupValues[3],m.groupValues[2].toInt(),m.groupValues[1])}
+                if(period.size>=2)break
+            }
+            found+=period
+        }
+        return found.maxOrNull()
+    }
+
     fun parse(text: String, account: Account? = detectAccount(text)): Statement {
+        parseTabular(text, account)?.let { return it }
         var opening: Long? = null
+        var coverageEnd: LocalDate? = coverage(text)
+        var hasFeeColumn = false
         var closing: Long? = null
         val raws = mutableListOf<Raw>()
         // A dated line whose amounts are on the next line (wrapped rows).
@@ -139,6 +164,12 @@ object StatementParser {
         for (rawLine in text.lines()) {
             val line = clean(rawLine).trim()
             if (line.isEmpty()) continue
+            if (Regex("(?i)charge/?fee|fees?\\s+balance|charge\\s+balance").containsMatchIn(line)) hasFeeColumn = true
+            if (line.contains("period", true)) {
+                val dates = (D_MON_Y.findAll(line).mapNotNull { m -> date(m.groupValues[3], MONTHS.indexOf(m.groupValues[2].lowercase().take(3))+1, m.groupValues[1]) } +
+                    D_M_Y.findAll(line).mapNotNull { m -> date(m.groupValues[3],m.groupValues[2].toInt(),m.groupValues[1]) }).toList()
+                dates.maxOrNull()?.let { coverageEnd = it }
+            }
             if (OPENING.containsMatchIn(line)) {
                 MONEY.findAll(line).lastOrNull()?.let { if (opening == null) opening = paisa(it.value) }
                 pending = null
@@ -170,6 +201,8 @@ object StatementParser {
                 if (p != null && MONEY.find(line) != null) {
                     raws += row(p.first, p.second + " " + line, null) ?: continue
                     pending = null
+                } else if(p!=null) {
+                    pending=p.first to (p.second+" "+line)
                 } else if (last != null && MONEY.find(line) == null) {
                     last.text.append(' ').append(line)     // wrapped description
                 }
@@ -197,9 +230,19 @@ object StatementParser {
             val balance = if (r.nums.size >= 2) r.nums.last() else null
             val cells = if (r.nums.size >= 2) r.nums.dropLast(1) else r.nums
             // Negative cells are charges (bKash's Charge/Fee column); the amount is the last positive cell.
-            val fee = cells.filter { it < 0 }.sumOf { -it }
             val positives = cells.filter { it > 0 }
-            val amount = positives.lastOrNull() ?: continue
+            var fee = cells.filter { it < 0 }.sumOf { -it }
+            var uncertain = false
+            val amount = when {
+                hasFeeColumn && cells.size == 3 && (cells[0] == 0L || cells[1] == 0L) -> {
+                    fee = abs(cells[2]); maxOf(cells[0],cells[1])
+                }
+                hasFeeColumn && cells.size == 2 -> { fee = abs(cells[1]); abs(cells[0]) }
+                positives.size == 1 -> positives.single()
+                positives.isEmpty() -> continue
+                else -> { uncertain = true; positives.first() }
+            }
+            if (amount <= 0) continue
             val hint = when {
                 OUT_WORDS.containsMatchIn(full) && !IN_WORDS.containsMatchIn(full) -> -1
                 IN_WORDS.containsMatchIn(full) && !OUT_WORDS.containsMatchIn(full) -> 1
@@ -216,22 +259,22 @@ object StatementParser {
                 else -> if (diff >= 0) 1 else -1
             }
             // Amounts removed: a TrxID can wrap past them onto the next line ("TRX ID: 500.00 … DF681DVQPW").
-            val words = MONEY.replace(full, " ").replace(Regex("\\s+"), " ").trim()
+            val words = (MONEY.replace(r.head," ")+full.removePrefix(r.head)).replace(Regex("\\s+"), " ").trim()
             rows += StmtRow(
                 date = r.date,
                 amount = sign * amount,
                 balance = balance,
-                desc = words.replace(BRANCH_CODE, "").take(80),
+                desc = words.replace(BRANCH_CODE, ""),
                 time = r.time,
                 trxId = TRX.find(words)?.groupValues?.get(1)?.uppercase(),
-                fee = fee,
+                fee = fee, uncertain = uncertain,
             )
             if (balance != null) prev = balance
         }
         val first = rows.firstOrNull()
         if (opening == null && first?.balance != null) opening = first.balance - first.amount + first.fee
         if (closing == null) closing = rows.lastOrNull { it.balance != null }?.balance
-        return Statement(account, rows, opening, closing)
+        return Statement(account, rows, opening, closing, coverageEnd ?: rows.lastOrNull()?.date)
     }
 
     private fun row(date: LocalDate, rest: String, time: LocalTime?): Raw? {
@@ -240,28 +283,94 @@ object StatementParser {
         return Raw(date, nums, rest.trim(), time)
     }
 
-    /** CSV → one text line per record, cells separated by spaces (quoted "1,500.00" kept intact). */
-    fun csvToText(csv: String): String = csv.lines().joinToString("\n") { line ->
-        val cells = mutableListOf<String>()
-        val sb = StringBuilder()
-        var quoted = false
-        for (ch in line) {
+    /** RFC4180 fields retain column positions, empty values and escaped quotes. */
+    fun csvToText(csv: String): String {
+        val records = mutableListOf<List<String>>()
+        val fields = mutableListOf<String>(); val cell = StringBuilder(); var quoted = false; var i = 0
+        fun field() { fields += cell.toString().trim(); cell.setLength(0) }
+        fun row() { field(); records += fields.toList(); fields.clear() }
+        while (i < csv.length) {
+            val ch = csv[i]
             when {
+                ch == '"' && quoted && csv.getOrNull(i+1) == '"' -> { cell.append('"'); i++ }
                 ch == '"' -> quoted = !quoted
-                ch == ',' && !quoted -> {
-                    cells += sb.toString()
-                    sb.clear()
-                }
-                else -> sb.append(ch)
-            }
+                ch == ',' && !quoted -> field()
+                (ch == '\n' || ch == '\r') && !quoted -> { if(ch == '\r' && csv.getOrNull(i+1)=='\n') i++; row() }
+                else -> cell.append(if (ch == '\n' || ch == '\r' || ch == '\t') ' ' else ch)
+            }; i++
         }
-        cells += sb.toString()
-        cells.joinToString("   ") { it.trim() }
+        require(!quoted) { "Unclosed CSV quote" }
+        if (cell.isNotEmpty() || fields.isNotEmpty()) row()
+        return records.joinToString("\n") { it.joinToString("\t") }
     }
+
+    private fun parseTabular(text: String, account: Account?): Statement? {
+        val lines = text.lineSequence().filter { it.isNotBlank() }.toList()
+        val h=lines.indexOfFirst { line ->
+            val columns=line.split('\t').map{it.lowercase().trim().replace(Regex("[^a-z]"),"")}
+            columns.any{it in setOf("date","transactiondate","trndate","datetime","dateandtime")} &&
+                (columns.any{it in setOf("out","debit","debits","withdrawal","withdrawals","in","credit","credits","deposit","deposits")} ||
+                    "amount" in columns && columns.any{it in setOf("direction","type","drcr")})
+        }
+        if (h < 0) return null
+        val headers = lines[h].split('\t').map { it.lowercase().trim().replace(Regex("[^a-z]"), "") }
+        fun col(vararg names: String) = headers.indexOfFirst { it in names }
+        val di=col("date","transactiondate","trndate","datetime","dateandtime")
+        val debit=col("out","debit","debits","withdrawal","withdrawals")
+        val credit=col("in","credit","credits","deposit","deposits")
+        val amt=col("amount"); val dir=col("direction","type","drcr")
+        if(di<0 || (debit<0 && credit<0 && (amt<0 || dir<0))) return null
+        val fee=col("fee","charge","charges","chargefee"); val bal=col("balance","balanceafter","balanceaftertransaction")
+        val desc=col("description","descriptions","details","transactiondetails","note","narration")
+        val ref=col("trxid","transactionid","reference","referenceid","txnid")
+        val rows=mutableListOf<StmtRow>(); var opening:Long?=null
+        fun fullDescription(description:String,reference:String):String {
+            val result=description.trim()+(if(reference.isNotBlank()) "\nReference: "+reference.trim() else "")
+            require(result.length<=20000){"Statement description exceeds 20,000 characters"}
+            return result.trim()
+        }
+        fun append(previous:String,next:String)=listOf(previous,next).filter{it.isNotBlank()}.joinToString("\n")
+        for(line in lines.drop(h+1)) {
+            val c=line.split('\t'); fun cell(i:Int)=c.getOrNull(i).orEmpty().trim()
+            if(cell(di).lowercase().replace(Regex("[^a-z]"),"") in setOf("date","trndate","transactiondate"))continue
+            val found=findDate(cell(di))
+            if(found==null) {
+                if(cell(di).isBlank()&&cell(debit).isBlank()&&cell(credit).isBlank()&&cell(bal).isBlank()&&rows.isNotEmpty()) {
+                    val last=rows.last();val extra=fullDescription(cell(desc),cell(ref))
+                    if(extra.isNotBlank()) {
+                        val combined=append(last.desc,extra)
+                        require(combined.length<=20000){"Statement description exceeds 20,000 characters"}
+                        rows[rows.lastIndex]=last.copy(desc=combined,trxId=last.trxId ?: TRX.find(combined)?.groupValues?.get(1)?.uppercase())
+                    }
+                }
+                continue
+            }
+            fun value(i:Int):Long = if(cell(i).isBlank()) 0 else requireNotNull(app.dotledger.model.Money.paisa(cell(i), signed=true)) { "Invalid amount in CSV column ${i+1}" }
+            val signed=if(amt>=0 && dir>=0) {
+                val amount=abs(value(amt)); when(cell(dir).uppercase()) { "OUT","DR","DEBIT","EXPENSE" -> -amount; "IN","CR","CREDIT","INCOME" -> amount; else -> error("Unknown CSV direction") }
+            } else { val out=abs(value(debit)); val inc=abs(value(credit)); require(out==0L || inc==0L) { "Both debit and credit are filled" }; inc-out }
+            val balance=if(bal>=0 && cell(bal).isNotBlank()) value(bal) else null
+            if(cell(desc).contains("opening",true)) { if(opening==null)opening=balance; continue }
+            if(cell(desc).contains("closing balance",true))continue
+            if(signed==0L)continue
+            val time=leadingTime(cell(di).substring(found.range.last+1).trim())?.first
+            // A bank's REFERENCE column is not necessarily the SMS TrxID namespace.
+            val bankReference=account==Account.EBL && ref>=0 && headers[ref] in setOf("reference","referenceid")
+            val description=fullDescription(cell(desc),if(bankReference)cell(ref) else "")
+            val reference=if(bankReference) TRX.find(description)?.groupValues?.get(1) else cell(ref).ifBlank{TRX.find(description)?.groupValues?.get(1)}?.uppercase()
+            rows+=StmtRow(found.date,signed,balance,description,time,reference,abs(value(fee)))
+        }
+        if(rows.size>1&&rows.first().date>rows.last().date)rows.reverse()
+        if(opening==null)rows.firstOrNull()?.let{r->r.balance?.let{opening=it-r.amount+r.fee}}
+        return Statement(account,rows,opening,rows.lastOrNull{it.balance!=null}?.balance,coverage(text) ?: rows.maxOfOrNull{it.date})
+    }
+
 }
 
 /** A recorded transaction, reduced to what matching needs. [amount] signed like [StmtRow]. */
-data class AppTx(val id: Long, val date: LocalDate, val amount: Long, val fee: Long, val trxId: String? = null)
+data class AppTx(val id: Long, val date: LocalDate, val amount: Long, val fee: Long, val trxId: String? = null, val balance:Long? = null, val description:String? = null)
+
+data class RowMatch(val row:StmtRow,val transactionId:Long,val feeOnly:Boolean=false)
 
 data class Recon(
     val matched: Int,
@@ -270,7 +379,11 @@ data class Recon(
     val extra: List<AppTx>,
     /** Rows added automatically from the statement. */
     val added: Int = 0,
+    val conflicts: List<Discrepancy> = emptyList(),
+    val matches: List<RowMatch> = emptyList(),
+    val skipped: Int = 0,
 )
+data class Discrepancy(val row: StmtRow, val recorded: AppTx, val reason: String)
 
 /**
  * Matches statement rows to recorded entries: by TrxID when both have one (bKash), otherwise the
@@ -279,42 +392,34 @@ data class Recon(
  */
 object Reconciler {
     fun reconcile(rows: List<StmtRow>, txns: List<AppTx>): Recon {
-        val usedMain = HashSet<Long>()
-        val usedFee = HashSet<Long>()
-        val byTrx = txns.filter { it.trxId != null }.associateBy { it.trxId!! }
-        var matched = 0
-        val missing = mutableListOf<StmtRow>()
-        for (r in rows.sortedWith(compareBy({ it.date }, { it.time }))) {
-            val sameTrx = r.trxId?.let { byTrx[it] }
-            if (sameTrx != null && sameTrx.id !in usedMain) {
-                usedMain += sameTrx.id
-                matched++
+        val usedMain=hashSetOf<Long>(); val usedFee=hashSetOf<Long>()
+        val missing=mutableListOf<StmtRow>(); val conflicts=mutableListOf<Discrepancy>(); val matches=mutableListOf<RowMatch>(); var matched=0
+        fun sameValue(t: AppTx,r: StmtRow) = (t.amount==r.amount && (t.fee==r.fee || r.fee==0L && t.fee>0 && rows.count { it.amount == -t.fee && abs(it.date.toEpochDay()-r.date.toEpochDay())<=3 }==1)) ||
+            (t.amount<0 && t.amount-t.fee==r.amount && r.fee==0L)
+        for(r in rows.sortedWith(compareBy({it.date},{it.time}))) {
+            if(r.uncertain) { missing+=r; continue }
+            val references=txns.filter { it.id !in usedMain && r.trxId!=null && it.trxId?.equals(r.trxId,true)==true }
+            if(references.isNotEmpty()) {
+                val t=references.singleOrNull()
+                if(t==null) { missing+=r; continue }
+                usedMain+=t.id
+                if(sameValue(t,r)) { matched++; matches+=RowMatch(r,t.id); if(t.fee>0 && (r.fee>0 || t.amount!=r.amount)) usedFee+=t.id }
+                else conflicts+=Discrepancy(r,t,"Principal, direction or fee differs")
                 continue
             }
-
-            fun near(t: AppTx) = abs(t.date.toEpochDay() - r.date.toEpochDay()) <= 3
-            fun dist(t: AppTx) = abs(t.date.toEpochDay() - r.date.toEpochDay())
-            val main = txns
-                .filter { it.id !in usedMain && near(it) && (it.amount == r.amount || (it.amount < 0 && it.amount - it.fee == r.amount)) }
-                .minByOrNull(::dist)
-            if (main != null) {
-                usedMain += main.id
-                if (main.amount != r.amount) usedFee += main.id
-                matched++
-                continue
-            }
-            val fee = txns.filter { it.id !in usedFee && it.fee > 0 && near(it) && -it.fee == r.amount }.minByOrNull(::dist)
-            if (fee != null) {
-                usedFee += fee.id
-                matched++
-                continue
-            }
-            missing += r
+            fun near(t:AppTx)=abs(t.date.toEpochDay()-r.date.toEpochDay())<=3
+            val candidates=txns.filter { it.id !in usedMain && near(it) && (it.trxId==null || r.trxId==null) && sameValue(it,r) }
+            val sameBalance=candidates.filter{it.balance!=null&&r.balance!=null&&it.balance==r.balance}
+            val eligible=if(sameBalance.isNotEmpty())sameBalance else candidates.filter{it.balance==null||r.balance==null}
+            val imported=eligible.filter{it.description==r.desc&&it.date==r.date}
+            val t=if(imported.isNotEmpty())imported.minByOrNull{it.id} else eligible.singleOrNull()
+            if(t!=null) { matches+=RowMatch(r,t.id); usedMain+=t.id; if(t.amount!=r.amount) usedFee+=t.id; matched++; continue }
+            val fee=txns.filter { it.id !in usedFee && it.fee>0 && near(it) && -it.fee==r.amount && r.fee==0L && (it.trxId==null||r.trxId==null||it.trxId.equals(r.trxId,true)) }.singleOrNull()
+            if(fee!=null) { usedFee+=fee.id; matched++; matches+=RowMatch(r,fee.id,true); continue }
+            missing+=r
         }
-        val from = rows.minOfOrNull { it.date }
-        val to = rows.maxOfOrNull { it.date }
-        val extra = if (from == null || to == null) emptyList()
-        else txns.filter { it.id !in usedMain && !it.date.isBefore(from) && !it.date.isAfter(to) }
-        return Recon(matched, missing, extra)
+        val from=rows.minOfOrNull{it.date};val to=rows.maxOfOrNull{it.date}
+        val extra=if(from==null||to==null) emptyList() else txns.filter { it.id !in usedMain && !it.date.isBefore(from) && !it.date.isAfter(to) }
+        return Recon(matched,missing,extra,conflicts=conflicts,matches=matches)
     }
 }
