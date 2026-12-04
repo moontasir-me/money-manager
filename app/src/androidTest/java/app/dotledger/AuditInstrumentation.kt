@@ -183,11 +183,11 @@ class AuditInstrumentation:Instrumentation() {
         verify(final.body!!.contains("Final description text retained for expense details")&&final.body.length>80,"imported expense retains the full statement description")
         awaitUi("Done button unavailable"){clickNode(text="Done")}
         awaitUi("review sheet did not close"){model.stmt==null}
-        awaitUi("Activity navigation unavailable"){clickNode(text="Activity")}
-        delay(400)
-        val months=java.time.temporal.ChronoUnit.MONTHS.between(YearMonth.of(2026,11),YearMonth.now()).toInt().coerceIn(0,36)
-        repeat(months){awaitUi("month navigation unavailable"){clickNode(description="Previous month")};delay(400)}
-        awaitUi("November activity has not loaded") { hasUiText("Nov 2026") }
+        // Taps can land on the closing sheet, so retry until the tab or month has really changed.
+        awaitUi("Activity navigation unavailable"){clickNode(text="Activity");delay(300);hasUiText("Search notes, categories or references")}
+        awaitUi("November activity has not loaded") {
+            hasUiText("Nov 2026")||run{clickNode(description="Previous month");delay(400);hasUiText("Nov 2026")}
+        }
         val title=final.counterparty!!
         delay(400)
         awaitUi("expense statement details did not appear") {
