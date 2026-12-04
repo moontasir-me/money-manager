@@ -135,6 +135,15 @@ class AuditInstrumentation:Instrumentation() {
         }
         return uiAutomation.rootInActiveWindow?.let(::find)==true
     }
+    /** Scrolls the first scrollable container (the open sheet) one page down. */
+    private fun scrollForward() {
+        fun find(node:android.view.accessibility.AccessibilityNodeInfo):android.view.accessibility.AccessibilityNodeInfo? {
+            if(node.isScrollable)return node
+            for(i in 0 until node.childCount)node.getChild(i)?.let{find(it)?.let{return it}}
+            return null
+        }
+        uiAutomation.rootInActiveWindow?.let(::find)?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+    }
     private fun clickNode(text:String?=null,description:String?=null):Boolean {
         val root=uiAutomation.rootInActiveWindow?:return false
         fun find(node:android.view.accessibility.AccessibilityNodeInfo):android.view.accessibility.AccessibilityNodeInfo? {
@@ -158,6 +167,9 @@ class AuditInstrumentation:Instrumentation() {
         main.ledger.eraseAll();main.prefs.rebuiltFor=8
         shell("appops set --uid ${targetContext.packageName} POST_NOTIFICATION ignore")
         val fixture=bkashPdfFixture()
+        // A look-alike entry (৳99 against the statement's ৳100 on 1 Nov) keeps that one row for review.
+        main.dao.insertTxn(TxnEntity(account="BKASH",direction="OUT",amount=9900,category="Food",
+            timestamp=Util.startOf(LocalDate.of(2026,11,1))+12*60*60*1000L,source="MANUAL",dedupeKey="audit-lookalike"))
         val activity=startActivitySync(Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         var vm:app.dotledger.ui.MainVm?=null
         runOnMainSync { vm=androidx.lifecycle.ViewModelProvider(activity)[app.dotledger.ui.MainVm::class.java];vm!!.openStatement(android.net.Uri.fromFile(fixture)) }
@@ -172,13 +184,10 @@ class AuditInstrumentation:Instrumentation() {
         val recharge=statement.rows.single{it.trxId=="BKRCHG04"}
         verify(recharge.time==java.time.LocalTime.of(22,4,5)&&!recharge.desc.contains("10:55:57"),"bKash time comes only from Date & Time, not a neighboring row")
         verify(statement.rows.single{it.trxId=="BKLOAN03"}.fee==862L,"bKash loan fee is not mistaken for its principal")
-        awaitUi("per-row add button unavailable") { clickNode(description="Add 100.00 on 2026-11-01") }
-        awaitUi("per-row add did not update review") { (model.stmt as? app.dotledger.ui.MainVm.Stmt.Result)?.recon?.added==1&&!model.statementBusy }
-        verify(main.dao.allTxns().count{it.account=="BKASH"}==1,"actual per-row plus inserts one entry")
-        awaitUi("bulk add button unavailable") { clickNode(text="Add valid rows") }
-        awaitUi("bulk add did not finish") { (model.stmt as? app.dotledger.ui.MainVm.Stmt.Result)?.recon?.let{it.added==6&&it.missing.isEmpty()}==true&&!model.statementBusy }
-        verify(main.dao.allTxns().count{it.account=="BKASH"}==6,"actual Add valid rows imports remaining entries and refreshes counts")
-        verify(model.statementNotice=="Added 5 entries","bulk add displays a real completion result")
+        verify(result.recon.added==5 && result.recon.missing.size==1,"clear rows are added on upload; the look-alike row waits: ${result.recon}")
+        awaitUi("per-row add button unavailable") { clickNode(description="Add 100.00 on 2026-11-01") || run { scrollForward(); false } }
+        awaitUi("per-row add did not update review") { (model.stmt as? app.dotledger.ui.MainVm.Stmt.Result)?.recon?.let{it.added==6&&it.missing.isEmpty()}==true&&!model.statementBusy }
+        verify(main.dao.allTxns().count{it.account=="BKASH"}==7,"per-row add inserts the reviewed row alongside the five automatic ones")
         val final=main.dao.txnByTrxId("BKASH","BKFINAL06")!!
         verify(final.body!!.contains("Final description text retained for expense details")&&final.body.length>80,"imported expense retains the full statement description")
         awaitUi("Done button unavailable"){clickNode(text="Done")}
@@ -221,9 +230,7 @@ class AuditInstrumentation:Instrumentation() {
             val row=StmtRow(date,-10000,90000,"Payment",trxId="AUDITREF01",fee=50)
             val statement=Statement(Account.EBL,listOf(row),100050,90000,date)
             val pending=statements.reconcile(Account.EBL,statement)
-            verify(pending.missing.size==1 && dao.allTxns().none{it.account=="EBL"},"missing statement rows require confirmation")
-            verify(dao.allBalances().none{it.account=="EBL"},"unreviewed closing balance not applied")
-            statements.addMissing(Account.EBL,pending.missing)
+            verify(pending.added==1 && pending.missing.isEmpty() && dao.allTxns().count{it.account=="EBL"}==1,"a clear missing statement row is added on upload")
             verify(dao.allStatements().single().let{it.missing==0&&it.matched==1},"review counters persist")
             val closing=dao.allBalances().single{it.account=="EBL"}
             verify(closing.kind=="STATEMENT" && closing.timestamp==date.plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()-1,"closing covers end of day")
@@ -375,12 +382,10 @@ class AuditInstrumentation:Instrumentation() {
             dao.insertTxn(TxnEntity(account="DBBL",direction="OUT",amount=111,balanceAfter=555,category="Other",timestamp=Util.startOf(historicDay),source="STATEMENT",body="Old positional entry",dedupeKey="s:DBBL:2026-09:0"))
             val correctedRow=StmtRow(historicDay.plusDays(1),-222,777,"New row after corrected upload")
             val correctedReview=statements.reconcile(Account.DBBL,Statement(Account.DBBL,listOf(correctedRow),null,777,historicDay.plusDays(1)))
-            val correctedAdd=statements.addMissing(Account.DBBL,correctedReview.missing)
-            verify(correctedAdd.added==1&&correctedAdd.missing.isEmpty(),"old positional import key cannot block a different corrected row")
+            verify(correctedReview.added==1&&correctedReview.missing.isEmpty(),"old positional import key cannot block a different corrected row")
             val duplicateRow=StmtRow(LocalDate.of(2026,8,1),-333,888,"Two confirmed indistinguishable statement entries")
             val duplicates=statements.reconcile(Account.DBBL,Statement(Account.DBBL,listOf(duplicateRow,duplicateRow),null,888,duplicateRow.date))
-            val duplicateAdd=statements.addMissing(Account.DBBL,duplicates.missing)
-            verify(duplicateAdd.added==2&&duplicateAdd.missing.isEmpty(),"confirmed duplicate-looking rows retain separate import identities")
+            verify(duplicates.added==2&&duplicates.missing.isEmpty(),"duplicate-looking rows retain separate import identities")
             if(android.os.Build.VERSION.SDK_INT>=35) {
                 val fixture=eblPdfFixture()
                 val provider=object:ContentProvider() {
@@ -407,13 +412,12 @@ class AuditInstrumentation:Instrumentation() {
                 val smsTxn=dao.allTxns().first{it.body==eblSms}
                 dao.updateTxn(smsTxn.copy(note="Personal note",category="Shopping",categoryLocked=true))
                 val checked=statements.reconcile(Account.EBL,parsed)
-                verify(checked.matched==1 && checked.missing.size==8,"statement enriches an existing SMS without creating a duplicate")
+                verify(checked.matched==9 && checked.added==8 && checked.missing.isEmpty() && checked.extra.isEmpty(),"statement enriches an existing SMS and adds the rest without a duplicate")
                 val descriptions=statements.descriptions(smsTxn)
                 verify(descriptions.single().row.desc==purchase.desc && purchase.desc.length>80,"transaction details retrieve the full stored statement description")
                 verify(dao.txnById(smsTxn.id)!!.let{it.body==eblSms&&it.note=="Personal note"&&it.categoryLocked},"statement description lookup preserves original SMS and user edits")
-                statements.addMissing(Account.EBL,checked.missing)
                 val start=Util.startOf(LocalDate.of(2026,6,1));val end=Util.startOf(LocalDate.of(2026,7,1))-1
-                verify(dao.txnsBetween("EBL",start,end).size==9,"confirmed missing rows import once")
+                verify(dao.txnsBetween("EBL",start,end).size==9,"missing rows import once")
                 val lateSms="AC 006***148 is debited with BDT 5000 as EBL ATM Cash Withdrawal on 08-JUN-26 12:00:00 PM Balance is BDT 17047.12 Thanks. EBL Helpline 16230"
                 ledger.ingest("EBL",lateSms,Util.startOf(LocalDate.of(2026,6,8))+12*60*60*1000L)
                 val upgraded=dao.allTxns().first{it.body==lateSms}

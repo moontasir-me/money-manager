@@ -118,7 +118,22 @@ class StatementRepository(
                 description=(if(r.uncertain) "[AMBIGUOUS] " else "")+r.desc, seconds=r.time?.toSecondOfDay(), trxId=r.trxId, coverageEnd=end.toEpochDay()) })
             dao.upsertStatement(StatementEntity(account=account.name,month=month.toString(),rows=rows.size,matched=0,missing=rows.size,extra=0,closing=close,importedAt=System.currentTimeMillis()))
         }
-        combine(statement.months.map { refresh(account,it.toString()) })
+        val first=combine(statement.months.map { refresh(account,it.toString()) })
+        // Rows the app never saw (bKash often sends no SMS) are added straight away. A row is held
+        // for review only when an unmatched app entry on the same side looks like it (±1 day, amount
+        // within 5% or ৳10), since that is probably the same payment recorded differently.
+        val clear=first.missing.filter { r -> !r.uncertain && first.extra.none { looksLike(it,r) } }
+        if(clear.isEmpty()) return@run first
+        val (added,skipped)=insertRows(account,clear)
+        ledger.rebuild()
+        combine(statement.months.map { refresh(account,it.toString()) }).copy(added=added,skipped=skipped)
+    }
+
+    private fun looksLike(t:AppTx,r:StmtRow):Boolean {
+        if((t.amount<0)!=(r.amount<0)) return false
+        if(kotlin.math.abs(t.date.toEpochDay()-r.date.toEpochDay())>1) return false
+        val a=kotlin.math.abs(t.amount);val b=kotlin.math.abs(r.amount)
+        return kotlin.math.abs(a-b)<=maxOf(1000L,maxOf(a,b)/20)
     }
 
     private fun row(e:StatementLineEntity)=StmtRow(LocalDate.ofEpochDay(e.day),e.amount,e.balance,
@@ -167,6 +182,13 @@ class StatementRepository(
 
     suspend fun addMissing(account: Account, rows: List<StmtRow>): Recon = mutations.run {
         require(rows.none{it.uncertain}) { "Ambiguous columns: import a CSV with named debit/credit/fee columns" }
+        val (added,skipped)=insertRows(account,rows)
+        ledger.rebuild()
+        combine(rows.map{YearMonth.from(it.date)}.distinct().map { refresh(account,it.toString()) }).copy(added=added,skipped=skipped)
+    }
+
+    /** Inserts statement rows as entries; one already recorded (same TrxID or row identity) is skipped. */
+    private suspend fun insertRows(account: Account, rows: List<StmtRow>): Pair<Int,Int> {
         val rules=dao.rules().associate{it.keyword to it.category}
         var added=0;var skipped=0
         val occurrences=hashMapOf<String,Int>()
@@ -189,8 +211,7 @@ class StatementRepository(
                 categoryLocked=existing?.categoryLocked ?: false,note=existing?.note,counterparty=name,timestamp=time,source=TxnSource.STATEMENT,body=r.desc,dedupeKey=key)
             if(existing!=null) {dao.updateTxn(t);added++} else if(dao.insertTxn(t)!=-1L)added++ else skipped++
         }
-        ledger.rebuild()
-        combine(rows.map{YearMonth.from(it.date)}.distinct().map { refresh(account,it.toString()) }).copy(added=added,skipped=skipped)
+        return added to skipped
     }
     suspend fun resolve(account:Account,conflict:app.dotledger.statement.Discrepancy):Recon = mutations.run {
         val t=dao.txnById(conflict.recorded.id) ?: error("Entry no longer exists")

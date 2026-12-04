@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17
+- Statement uploads add the rows the app never saw straight away; only look-alikes of existing entries wait for review.
+- The Insights statement card shows each account's latest statement month instead of only the selected month.
+- DBBL: rows with ID-only lines (CRM deposits, terminal IDs) and "-1.00" reversals are no longer dropped, and the end-of-statement footer is no longer glued to the last row.
+- The statement result sheet opens at full height instead of staying at the "Reading…" size.
+- CI runs the Room migration suite on a Pixel 6 emulator with the standard emulator action.
+
 ## 1.16
 - EBL and bKash PDFs are read by their table columns, so wrapped descriptions, fees, booking dates and bKash times stay with the right entry. An incomplete extraction stops with an error instead of importing part of a statement.
 - Tapping an entry shows its full statement description; SMS entries gain the linked statement details without losing their notes or locked category.
