@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [TxnEntity::class, BalanceEntity::class, UnmatchedEntity::class, RuleEntity::class, DueEntity::class, StatementEntity::class, DpsEventEntity::class, StatementLineEntity::class, RestoreJournalEntity::class],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -17,7 +17,13 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         fun create(context: Context, name: String = "ledger.db"): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(M1_2, M2_3, M3_4, M4_5, M5_6).build()
+            Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(M1_2, M2_3, M3_4, M4_5, M5_6, M6_7).build()
+
+        val M6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE statements ADD COLUMN descriptionOnly INTEGER NOT NULL DEFAULT 0")
+            }
+        }
 
         val M5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -2,136 +2,141 @@
 
 [![CI](https://github.com/moontasir-me/money-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/moontasir-me/money-manager/actions/workflows/ci.yml)
 
-Ledger is an offline money manager for Android. It reads bKash, EBL, DBBL/Rocket and mobile-operator SMS on the phone and turns them into a ledger, account balances, loan and DPS reminders and monthly statistics. It uses a Nothing OS–style design: readable tabular amounts, dot-matrix accents, monochrome controls and a restrained red accent.
+An Android money manager for bKash, EBL, DBBL/Rocket and mobile airtime. Ledger turns transaction SMS and bank statements into account balances, spending reports and payment reminders. All processing happens on the device.
 
 <p>
-  <img src="docs/home.png" width="200" alt="Home: widget stack and account tiles">
-  <img src="docs/stats.png" width="200" alt="Month widget">
-  <img src="docs/widget.png" width="200" alt="Dark theme: next-due widget">
-  <img src="docs/statement.png" width="200" alt="Settings">
+  <img src="docs/home.png" width="200" alt="Account balances">
+  <img src="docs/stats.png" width="200" alt="Monthly insights">
+  <img src="docs/widget.png" width="200" alt="Payment reminders">
 </p>
 
 ## Features
 
-- **Automatic SMS tracking:**
-  - debits, credits, fees, balances and TrxIDs from bKash, EBL, DBBL/Rocket and operators
-  - Bangla Teletalk call charges
-  - past messages can be imported from the inbox
-- **Accurate timing:** entries use the transaction time written in the SMS (bKash, EBL, DBBL), and the time the phone received it is kept too. SMS that arrive late or out of order don't make an older balance look newer.
-- **Auto-sync:** the recent inbox is re-checked when the app opens and twice a day, so SMS missed by the live receiver (for example, blocked by a battery saver) are still recorded.
-- **OTP-safe:** OTP and verification messages are dropped before anything is stored.
-- **Balances:** latest reported or manually set balance plus subsequent ledger movements, with snapshot anchoring to avoid double counting. Phone balance supports USSD and estimated top-ups. Each account has a configurable low-balance alert; 0 disables it.
-- **Loans and DPS:**
-  - loan notices and repayments are tracked automatically; a loan closes once repaid
-  - DPS plans are built from bKash payments and the provider's own SMS (e.g. IDLC): weekly or monthly, amount saved, next dates, and maturity
-  - reminders 3 days before, 1 day before, on the due day and when overdue
-  - a red alert on Home for anything due within 3 days
-- **Own-account transfers:** money moved between bKash, EBL and DBBL is marked Self Transfer and isn't counted as spending or income.
-- **Self-repair:** after an update, an import or a statement upload, stored entries are re-read with the current rules. Categories you set yourself are kept.
-- **Home-screen widget:** next loan and DPS dates in dot-matrix; follows light/dark mode.
-- **Categories:** automatic categorisation, plus "always use this category for …" rules you set.
-- **Statistics:**
-  - 12-month in/out chart, year totals and amount saved
-  - 90-day balance trend
-  - breakdowns by category and by account
-- **Statement check:**
-  - upload a bKash, EBL or DBBL statement as a PDF (password-protected supported) or CSV; the bank is detected from the header
-  - rows are matched by TrxID first, then by amount and date; results are saved per month, so a six-month bKash statement fills every month
-  - transactions the app never saw (bKash often sends no SMS) are added automatically; a row that looks like an entry already in the app (same side, within a day, similar amount) is held for review. Reference matches validate principal and fee, and disagreements between SMS and statements show an explicit choice of values
-  - the Insights card shows each account's latest statement month, so last month's statement reads OK early in the new month
-  - a reminder on the 3rd of every month to upload last month's statements
-- **Monthly summary:** when a month ends, a notification sums it up; tap it, the This month widget or the Stats spending card to open the month with a dot-matrix pie of spending by category, money in, saved, per-day average, DPS, loans, fees, biggest expense and spending by account.
-- **Backup and export:** password-encrypted full local backup/restore, plus CSV export. Backups include rules, reminders, DPS, deleted-entry tombstones, statement reviews and settings.
-
-## Privacy
-
-Everything stays on the device:
-
-- The app has **no `INTERNET` permission**, so it cannot send data anywhere.
-- Automatic Android cloud backup and device transfer are disabled (`allowBackup="false"`). You control encrypted local backups through Settings → Data.
-- Statement PDFs are read with Android's built-in PDF reader. No third-party PDF code is bundled.
+- SMS imports with transaction references, fees and reported balances.
+- PDF and CSV statements with full descriptions in transaction details.
+- Custom categories, notes, categorisation rules and own-account transfers.
+- Monthly reports, account trends and configurable low-balance alerts.
+- Loan and DPS tracking, repayment reminders and a home-screen widget.
+- Encrypted local backup/restore and CSV export.
+- Light and dark themes with dot-matrix accents and Nothing Red.
 
 ## Install
 
-1. Download `Ledger.apk`, or build it yourself (see [Build](#build)).
-2. Install it.
-   - **Over USB:** run `adb install -r Ledger.apk`.
-   - **Copying the APK to the phone:** if Play Protect warns about an unknown app, choose **Install anyway**.
-3. Open Ledger and tap **Allow SMS**. If Android says *"Restricted setting"*, go to **App info → ⋮ → Allow restricted settings** and try again.
+Requires **Android 8.0+**. PDF statements require **Android 15+**; use CSV on older devices.
 
-Requires Android 8.0 or newer. Reading PDF statements needs Android 15 or newer; on older versions, use CSV.
+Install a signed APK from [Releases](https://github.com/moontasir-me/money-manager/releases), or [build from source](#build). Development APKs are attached to successful [CI runs](https://github.com/moontasir-me/money-manager/actions/workflows/ci.yml) as `Ledger-development-apk`. Android may ask you to allow installation from the app opening the APK.
+
+For updates, install over the existing app with the **same signing key**. Do not uninstall if you want to keep your data.
+
+## Get started
+
+1. Open Ledger and grant SMS access to enable transaction tracking.
+2. In **Settings → Import & sync**, import existing messages. Use the refresh icon to check recent SMS again.
+3. Check **Settings → Account balances** and **Low balance**. Set an alert limit to `0` to disable it.
+4. Tap a transaction to view its source and statement description, choose a category or add a note.
+5. In **Insights**, upload a statement for the account and period you want to check.
+
+Allow notifications for payment and low-balance alerts. Phone permissions are used for optional USSD balance checks. If Android blocks a requested permission, check **App info → Allow restricted settings**; availability depends on the device.
+
+### Statement imports and re-imports
+
+| Action | Result |
+| --- | --- |
+| First upload for a new account/month | Matches existing entries and adds clear missing rows. Look-alikes and conflicts wait for review. A reconciled closing balance can become the account's balance anchor. |
+| Re-upload an imported month | Refreshes descriptions and review results. Existing transaction IDs, categories, notes, amounts, fees, dates, original SMS and balances stay unchanged. No transactions are added automatically. |
+| **Add valid rows** or **+** | Adds the selected missing entries after your review. This can change balances. |
+| **Use statement values** | Replaces the conflicting entry's financial values after your review. Categories and notes are kept. |
+
+Reference IDs are matched first. Without a reference, matching uses the amount, date, fee and available post-transaction balance. Ambiguous matches stay in review. Re-importing a month does not restore deleted transactions. If a file includes both previously imported and new months, the new months follow the first-upload rules.
+
+Full descriptions appear when you tap a transaction. Re-upload older statements once to recover text that earlier versions truncated. Matching SMS keep their original message; statement descriptions are linked separately. Re-import protection persists after restarting the app and restoring a backup.
+
+EBL and bKash PDFs must have selectable text and readable table columns. Password-protected PDFs are supported. Image-only PDFs need conversion to a CSV with named columns. Incomplete extraction stops with an error rather than importing a partial table.
+
+Example CSV; amounts are in taka, and fees are separate from the principal:
+
+```csv
+date,description,trxId,debit,credit,fee,balance
+2026-11-01,Salary,EXAMPLEIN01,,1000.00,0.00,1000.00
+2026-11-02,Groceries,EXAMPLEOUT01,100.00,,0.00,900.00
+```
+
+Leave `trxId` blank when the source has no transaction reference. Review the detected account, dates and amounts before accepting financial changes.
+
+### Backup and restore
+
+Use **Settings → Data → Backup** for a complete, password-encrypted `.ledger` backup. Keep the password separately; it cannot be recovered.
+
+**Restore replaces the current ledger and settings.** Export a backup first if you need to keep the current data. Version 1.18 accepts backups from database schemas 6 and 7; its backups require version 1.18 or newer. CSV export is a report, not a full backup.
+
+## Privacy and permissions
+
+- No `INTERNET` permission, account login or server connection.
+- SMS and statements are processed locally. OTP and verification messages are filtered before storage.
+- Android cloud backup and automatic device transfer are disabled. You control local backups.
+- PDF text extraction uses Android's platform reader.
 
 ## Build
 
-Requirements: JDK 17 and the Android SDK (platform 35).
+Requirements: **JDK 17**, Android SDK **platform 35**, and the SDK path configured through Android Studio, `ANDROID_HOME` or `local.properties`.
 
 ```bash
-./gradlew :app:testDebugUnitTest   # unit tests
-./gradlew :app:lintRelease         # Android lint
-./gradlew :app:assembleRelease     # app/build/outputs/apk/release/app-release.apk
-./gradlew :app:connectedDebugAndroidTest   # Room migration and persistence checks (needs an emulator)
+git clone https://github.com/moontasir-me/money-manager.git
+cd money-manager
+./gradlew :app:assembleDebug
 ```
 
-### Signing
+Install the debug build on a connected device:
 
-Release builds are signed with a key outside the repository. Put `keystore.properties` in the project root:
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Debug, CI and published release builds can use different signing keys. Only builds signed with the same key can update each other.
+
+### Release signing
+
+Create your own Android signing keystore and an untracked `keystore.properties` in the project root:
 
 ```properties
 storeFile=keystore/release.jks
-storePassword=…
+storePassword=YOUR_STORE_PASSWORD
 keyAlias=ledger
-keyPassword=…
+keyPassword=YOUR_KEY_PASSWORD
 ```
 
-Without it, the release build is debug-signed (this is what CI does). **Keep the keystore backed up.** Android only installs an update over the existing app when the signing key matches.
-
-## Architecture
-
-Single-activity Jetpack Compose app with a manual dependency container.
-
-```
-SMS ─▶ SmsReceiver ─▶ LedgerRepository ─▶ SmsParser ─▶ Room (txns, balances, dues, …)
-                            │                                 │
-                            └─▶ DuesRepository ─▶ Notifier    ├─▶ MainVm ─▶ Compose UI
-Statement file ─▶ StatementRepository ─▶ StatementParser      └─▶ DuesWidget
-                                       └─▶ Reconciler
+```bash
+./gradlew :app:assembleRelease
+# app/build/outputs/apk/release/app-release.apk
 ```
 
-- **Parsing is pure Kotlin** (`sms/`, `statement/`) with no Android dependencies, so it is unit-tested on the JVM.
-- **Money** is stored as `Long` paisa, so there are no floating-point rounding errors.
-- **Database migrations** are explicit and keep existing data.
+Without `keystore.properties`, release builds use the debug key for development and CI. Back up your release key securely; future updates must use the same key. Never commit signing credentials.
 
-### Project structure
+## Test
 
-```
-app/src/main/java/app/dotledger/
-├── LedgerApp.kt, MainActivity.kt
-├── data/        Room entities, DAO, database, repositories, preferences
-├── model/       Account, Direction, categories
-├── sms/         SMS parser, categoriser, receiver, USSD
-├── statement/   Statement parser and reconciler
-├── notify/      Notifications and the reminder worker
-├── widget/      Home-screen widget (rendered as a dot-matrix bitmap)
-└── ui/          Screens, sheets, components, dot-matrix font and icons, theme
+```bash
+./gradlew :app:testDebugUnitTest :app:lintRelease
+# With an Android 15+ emulator connected:
+./gradlew :app:connectedDebugAndroidTest
 ```
 
-## Adding or fixing an SMS format
+The Android suite checks database migrations, accounting, statement re-imports, encrypted restore, notification cancellation and review controls. It erases its test app's data: run it on a disposable emulator, not your everyday phone. GitHub Actions runs unit tests, lint, release assembly and emulator checks.
 
-1. In the app, go to **Setup → Unread SMS → Copy all** to collect messages that weren't understood. OTPs are never stored.
-2. Add each message, with personal numbers masked, as a test in `app/src/test/.../SmsParserTest.kt`.
-3. Adjust `SmsParser.kt` or `Categorizer.kt` until the tests pass.
-4. In the app, tap **Retry** in Unread SMS, or import again. Imports never create duplicates.
+## Development
 
-If a sender name is different on your phone, change it in **Setup → Senders**.
+Kotlin · Jetpack Compose · Room · WorkManager · Coroutines/Flow
 
-## Limits
+- `data/`: database, migrations, accounting, imports and backups.
+- `sms/` and `statement/`: parsers, categorisation and reconciliation.
+- `ui/`: screens, theme and dot-matrix components.
+- `notify/` and `widget/`: alerts and the home-screen widget.
 
-- PDF statements need Android 15 or newer; scanned (image-only) PDFs need a CSV with named columns.
-- Nothing's NDot/NType82 fonts are used only if the phone exposes them; they are never bundled.
-- Android has no Finance app category, so the APK declares Productivity. Nothing's Smart Drawer decides its own grouping.
+Sources are under `app/src/main/java/app/dotledger/`. Money is stored as integer paisa. Database migrations preserve existing records.
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+To support another SMS format, add a masked regression fixture under `app/src/test/`, update the parser, then run the tests. Report parsing issues with the app version, sender and a redacted sample. Do not share account numbers, OTPs, personal statements or backup passwords.
 
-## Tech
+## Device limitations
 
-Kotlin 2.0 · Jetpack Compose (Material 3) · Room · WorkManager · Coroutines/Flow · AGP 8.7 · Gradle version catalog
+Installed Nothing fonts are used only when exposed by the phone; font binaries are not bundled. Nothing Smart Drawer controls app grouping. The APK declares Android's supported Productivity category because there is no public Finance category.
+
+See the [changelog](CHANGELOG.md) for release history.

@@ -192,7 +192,7 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
             }
         }
         Spacer(Modifier.height(6.dp))
-        Caption(if(r.missing.isEmpty() && r.conflicts.isEmpty()) "Reviewed closing balance applied through the statement date" else "Closing balance awaits review", maxLines=2, size = 12.sp)
+        Caption(when { r.descriptionOnly -> "Descriptions refreshed · balance unchanged"; r.missing.isEmpty() && r.conflicts.isEmpty() -> "Closing balance applied through the statement date"; else -> "Closing balance awaits review" }, maxLines=2, size = 12.sp)
     }
 
     vm.statementNotice?.let { notice ->
@@ -201,6 +201,10 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
     if (r.added > 0) {
         Spacer(Modifier.height(14.dp))
         Caption("Added ${r.added} missing ${if (r.added == 1) "entry" else "entries"} from the statement", size = 13.sp)
+    }
+    if(r.descriptionOnly) {
+        Spacer(Modifier.height(12.dp))
+        Caption("Categories and notes kept. Add or replace values only after review.",maxLines=2)
     }
     if (r.missing.isNotEmpty()) {
         Spacer(Modifier.height(22.dp))

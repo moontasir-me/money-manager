@@ -393,6 +393,7 @@ data class Recon(
     val conflicts: List<Discrepancy> = emptyList(),
     val matches: List<RowMatch> = emptyList(),
     val skipped: Int = 0,
+    val descriptionOnly: Boolean = false,
 )
 data class Discrepancy(val row: StmtRow, val recorded: AppTx, val reason: String)
 

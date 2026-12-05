@@ -21,7 +21,7 @@ class AuditInstrumentation:Instrumentation() {
         val status=Bundle().apply{putString("class",this@AuditInstrumentation.javaClass.name);putString("test","migrationAndPersistenceSuite");putInt("numtests",1);putInt("current",1)}
         sendStatus(1,status)
         try {
-            runBlocking { migrations();persistence();if(android.os.Build.VERSION.SDK_INT>=35)statementButtons() }
+            runBlocking { migrations();persistence();statementReimports();if(android.os.Build.VERSION.SDK_INT>=35)statementButtons() }
             sendStatus(0,status)
             finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PASS: $checks Android migration/persistence assertions\n")})
         } catch(e:Throwable) {
@@ -35,7 +35,7 @@ class AuditInstrumentation:Instrumentation() {
     }
     private suspend fun <T> AppDatabase.scoped(block:suspend(AppDatabase)->T):T = try{block(this)}finally{close()}
     private suspend fun migrations() {
-        for(v in 1..5) {
+        for(v in 1..6) {
             val name="migration-audit-$v.db";targetContext.deleteDatabase(name)
             val file=targetContext.getDatabasePath(name);file.parentFile?.mkdirs()
             SQLiteDatabase.openOrCreateDatabase(file,null).use { old ->
@@ -43,12 +43,14 @@ class AuditInstrumentation:Instrumentation() {
                 sql.split(';').filter{it.isNotBlank()}.forEach{old.execSQL(it)}
                 old.execSQL("INSERT INTO txns(account,direction,amount,fee,category,timestamp,source,dedupeKey,deleted) VALUES('BKASH','OUT',12345,0,'Food',1000,'MANUAL','legacy',0)")
                 if(v==5)old.execSQL("INSERT INTO balances(account,amount,timestamp,dedupeKey) VALUES('BKASH',50000,100000,'stmt:BKASH:2026-11')")
+                if(v==6)old.execSQL("INSERT INTO statements(account,month,rows,matched,missing,extra,closing,importedAt) VALUES('BKASH','2026-11',1,1,0,0,50000,100000)")
                 old.version=v
             }
             AppDatabase.create(targetContext,name).scoped { upgraded ->
                 val row=upgraded.dao().allTxns().single()
                 verify(row.amount==12345L && row.category=="Food","v$v migration preserved transaction")
-                verify(upgraded.openHelper.writableDatabase.version==6,"v$v migrated to schema 6")
+                verify(upgraded.openHelper.writableDatabase.version==7,"v$v migrated to schema 7")
+                if(v==6)verify(upgraded.dao().allStatements().single().let{!it.descriptionOnly&&it.closing==50000L},"schema 6 statements migrate without losing their closing balance")
                 if(v==5)verify(upgraded.dao().allBalances().single().let{it.kind=="STATEMENT"&&it.timestamp==86499999L},"legacy statement timestamp repaired")
             }
             targetContext.deleteDatabase(name)
@@ -214,6 +216,101 @@ class AuditInstrumentation:Instrumentation() {
         verify(hasUiText("Final description text retained for expense details"),"tapping an expense shows the full statement description")
         uiAutomation.takeScreenshot()?.let{bitmap->java.io.File(targetContext.cacheDir,"expense-details.png").outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()}
         runOnMainSync{activity.finish()}
+    }
+    private suspend fun statementReimports() {
+        val name="reimport-audit.db";targetContext.deleteDatabase(name)
+        val ctx=object:ContextWrapper(targetContext){override fun getSharedPreferences(name:String,mode:Int)=baseContext.getSharedPreferences("reimport-$name",mode)}
+        ctx.getSharedPreferences("ledger",Context.MODE_PRIVATE).edit().clear().commit()
+        AppDatabase.create(targetContext,name).scoped { db ->
+            val dao=db.dao();val prefs=Prefs(ctx);val gate=Mutations(db);val dues=DuesRepository(ctx,dao,gate)
+            val ledger=LedgerRepository(ctx,dao,prefs,dues,gate);val statements=StatementRepository(ctx,dao,prefs,ledger,gate)
+            val backups=BackupRepository(db,prefs,gate)
+            ledger.onLedgerChanged={statements.refreshStored()}
+            val day=LocalDate.of(2026,5,10)
+            val original=StmtRow(day,-10000,89950,"Payment",trxId="REIMPORT118",fee=50)
+            val first=Statement(Account.BKASH,listOf(original),100000,89950,day)
+            verify(statements.reconcile(Account.BKASH,first).added==1,"first upload still fills a clear missing row")
+            val entry=dao.txnByTrxId("BKASH","REIMPORT118")!!
+            dao.updateTxn(entry.copy(category="My category",categoryLocked=true,note="Keep my note"))
+            val sms=TxnEntity(account="BKASH",direction="OUT",amount=20000,balanceAfter=69950,
+                timestamp=Util.startOf(day.plusDays(1)),category="Unchanged automatic category",categoryLocked=false,
+                note="SMS note",source="SMS",body="Original SMS must remain untouched",trxId="SMSIMPORT118",dedupeKey="reimport-sms")
+            val smsId=dao.insertTxn(sms)
+            val smsRow=StmtRow(day.plusDays(1),-20000,69950,"Payment to a merchant from statement",trxId="SMSIMPORT118")
+            val before=dao.includingDeleted();val balances=dao.allBalances()
+            val projected=Account.entries.associateWith{Accounting.balance(it,dao.allTxns(),dao.allBalances())}
+            val rich="Payment to Example Services Limited\nInvoice 118 — full statement description, retained beyond eighty characters"
+            val richer=first.copy(rows=listOf(original.copy(desc=rich,balance=88888),smsRow),closing=12345,coverageEnd=day.plusDays(5))
+            val repeated=statements.reconcile(Account.BKASH,richer)
+            verify(repeated.descriptionOnly&&repeated.added==0&&repeated.matched==2,"repeat upload refreshes descriptions without inserting matched entries")
+            val expected=before
+            verify(statements.descriptions(dao.txnById(entry.id)!!).single().row.desc==rich,"repeat upload exposes the full corrected description through the retained statement link")
+            verify(dao.includingDeleted()==expected,"re-import preserves IDs, categories, locks, notes, amounts, fees, times, balances, identities and original SMS")
+            verify(dao.allBalances()==balances&&Account.entries.all{Accounting.balance(it,dao.allTxns(),dao.allBalances())==projected[it]},"changed statement closing, coverage and row balance cannot change ledger balances on re-import")
+            verify(statements.descriptions(dao.txnById(smsId)!!).single().row.desc==smsRow.desc,"an existing SMS receives linked statement details without changing its body")
+            val pending=StmtRow(day.plusDays(2),-5555,64445,"Previously missing payment",trxId="MISSING118")
+            val withMissing=richer.copy(rows=richer.rows+pending,closing=64445)
+            val missing=statements.reconcile(Account.BKASH,withMissing)
+            verify(missing.added==0&&missing.missing.single().trxId=="MISSING118"&&dao.includingDeleted()==expected,"new rows in a repeat month wait for explicit review")
+            val conflicting=withMissing.copy(rows=listOf(original.copy(amount=-11000,desc="Changed financial values"),smsRow,pending))
+            verify(statements.reconcile(Account.BKASH,conflicting).conflicts.size==1&&dao.includingDeleted()==expected,"conflicting financial values never replace an entry during re-import")
+            statements.refreshStored()
+            verify(dao.allBalances()==balances,"background reconciliation cannot apply or remove a protected re-import closing balance")
+            // The guard survives both a process/database reopen and encrypted backup/restore.
+            val secret="reimport-backup-password".toCharArray()
+            val saved=backups.exportBytes(secret)
+            backups.restoreBytes(saved,secret);statements.refreshStored()
+            verify(dao.allStatements().single().descriptionOnly&&dao.allBalances()==balances&&dao.includingDeleted()==expected,"encrypted restore preserves re-import protection and every existing ledger field")
+            val legacyPlain=BackupCrypto.decrypt(saved,secret)
+            val legacy=JSONObject(legacyPlain.toString(Charsets.UTF_8)).put("schema",6)
+            val reviews=legacy.getJSONObject("tables").getJSONArray("statements")
+            for(i in 0 until reviews.length())reviews.getJSONObject(i).remove("descriptionOnly")
+            backups.restoreBytes(BackupCrypto.encrypt(legacy.toString().toByteArray(),secret),secret);statements.refreshStored()
+            verify(dao.allBalances()==balances&&dao.allStatements().single().descriptionOnly,"schema 6 backups remain restorable without silently applying a pending statement")
+            val invalid=JSONObject(BackupCrypto.decrypt(saved,secret).toString(Charsets.UTF_8))
+            invalid.getJSONObject("tables").getJSONArray("statements").getJSONObject(0).put("descriptionOnly",2)
+            var rejected=false
+            try{backups.restoreBytes(BackupCrypto.encrypt(invalid.toString().toByteArray(),secret),secret)}catch(e:Exception){rejected=true}
+            verify(rejected&&dao.allBalances()==balances&&dao.includingDeleted()==expected,"invalid backup protection flags are rejected before replacing ledger data")
+            legacyPlain.fill(0);secret.fill('\u0000')
+            statements.reconcile(Account.BKASH,withMissing)
+            val explicit=statements.addMissing(Account.BKASH,listOf(pending))
+            verify(explicit.added==1&&dao.txnByTrxId("BKASH","MISSING118")!=null,"explicit add still imports a reviewed missing row")
+            verify(dao.txnById(entry.id)!!.let{it.category=="My category"&&it.note=="Keep my note"&&it.categoryLocked}&&dao.txnById(smsId)==sms.copy(id=smsId),"explicit additions preserve existing user edits and SMS metadata")
+            // A duplicate-looking reference-free pair stays distinct after description corrections.
+            val bankDay=day.minusMonths(1)
+            val a=StmtRow(bankDay,-1000,9000,"Short one")
+            val b=StmtRow(bankDay,-1000,8000,"Short two")
+            val bank=Statement(Account.EBL,listOf(a,b),10000,8000,bankDay)
+            verify(statements.reconcile(Account.EBL,bank).added==2,"first reference-free import retains separate equal-amount payments")
+            val bankBefore=dao.includingDeleted().filter{it.account=="EBL"}
+            val bankBalances=dao.allBalances()
+            val revised=bank.copy(rows=listOf(a.copy(desc="Full description one"),b.copy(desc="Full description two")))
+            val corrected=statements.reconcile(Account.EBL,revised)
+            verify(corrected.added==0&&corrected.matched==2&&dao.includingDeleted().filter{it.account=="EBL"}.map{it.id}==bankBefore.map{it.id},"reference-free re-import uses post-balances without duplicating equal amounts")
+            verify(bankBefore.map{statements.descriptions(it).single().row.desc}==listOf("Full description one","Full description two")&&dao.includingDeleted().filter{it.account=="EBL"}==bankBefore&&dao.allBalances()==bankBalances,"reference-free descriptions update through links while original entries and balances remain byte-for-byte unchanged")
+            val stale=statements.addMissing(Account.EBL,revised.rows)
+            verify(stale.added==0&&stale.skipped==2,"a stale add request cannot duplicate rows after their description identities change")
+            dao.softDelete(bankBefore.last().id)
+            val tombstones=dao.includingDeleted()
+            statements.reconcile(Account.EBL,revised);statements.refreshStored()
+            verify(dao.includingDeleted()==tombstones,"re-import never resurrects a deleted statement transaction")
+            // An existing import without an old summary (legacy versions) is also treated as a repeat.
+            val oldDay=day.minusMonths(2)
+            val legacyId=dao.insertTxn(TxnEntity(account="DBBL",direction="OUT",amount=1000,balanceAfter=9000,
+                timestamp=Util.startOf(oldDay)+12*60*60*1000L,category="Legacy category",note="Legacy note",source="STATEMENT",body="Old short title",dedupeKey="old-statement-key"))
+            val legacyBank=Statement(Account.DBBL,listOf(StmtRow(oldDay,-1000,9000,"Long corrected legacy description")),10000,9000,oldDay)
+            val legacyBalances=dao.allBalances()
+            val legacyResult=statements.reconcile(Account.DBBL,legacyBank)
+            verify(legacyResult.descriptionOnly&&legacyResult.added==0&&dao.txnById(legacyId)!!.body=="Old short title"&&statements.descriptions(dao.txnById(legacyId)!!).single().row.desc=="Long corrected legacy description"&&dao.allBalances()==legacyBalances,"legacy imported entries refresh safely even without a saved month summary")
+        }
+        AppDatabase.create(targetContext,name).scoped { db ->
+            val dao=db.dao();val prefs=Prefs(ctx);val gate=Mutations(db);val dues=DuesRepository(ctx,dao,gate)
+            val ledger=LedgerRepository(ctx,dao,prefs,dues,gate);val statements=StatementRepository(ctx,dao,prefs,ledger,gate)
+            val before=dao.allBalances();statements.refreshStored()
+            verify(dao.allStatements().filter{it.account in listOf("EBL","DBBL")}.all{it.descriptionOnly}&&dao.allBalances()==before,"re-import protection remains active after reopening the database")
+        }
+        targetContext.deleteDatabase(name)
     }
     private suspend fun persistence() {
         val name="persistence-audit.db";targetContext.deleteDatabase(name)
@@ -394,7 +491,9 @@ class AuditInstrumentation:Instrumentation() {
             dao.insertTxn(TxnEntity(account="DBBL",direction="OUT",amount=111,balanceAfter=555,category="Other",timestamp=Util.startOf(historicDay),source="STATEMENT",body="Old positional entry",dedupeKey="s:DBBL:2026-09:0"))
             val correctedRow=StmtRow(historicDay.plusDays(1),-222,777,"New row after corrected upload")
             val correctedReview=statements.reconcile(Account.DBBL,Statement(Account.DBBL,listOf(correctedRow),null,777,historicDay.plusDays(1)))
-            verify(correctedReview.added==1&&correctedReview.missing.isEmpty(),"old positional import key cannot block a different corrected row")
+            verify(correctedReview.descriptionOnly&&correctedReview.added==0&&correctedReview.missing.size==1,"legacy imported months require review before inserting a corrected row")
+            val correctedAdd=statements.addMissing(Account.DBBL,correctedReview.missing)
+            verify(correctedAdd.added==1&&correctedAdd.missing.isEmpty(),"old positional import key cannot block an explicitly reviewed corrected row")
             val duplicateRow=StmtRow(LocalDate.of(2026,8,1),-333,888,"Two confirmed indistinguishable statement entries")
             val duplicates=statements.reconcile(Account.DBBL,Statement(Account.DBBL,listOf(duplicateRow,duplicateRow),null,888,duplicateRow.date))
             verify(duplicates.added==2&&duplicates.missing.isEmpty(),"duplicate-looking rows retain separate import identities")

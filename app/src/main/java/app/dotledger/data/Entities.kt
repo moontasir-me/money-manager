@@ -126,6 +126,8 @@ data class StatementEntity(
     val extra: Int,
     val closing: Long?,
     val importedAt: Long,
+    /** Repeat uploads refresh descriptions; financial changes require an explicit review action. */
+    @ColumnInfo(defaultValue = "0") val descriptionOnly: Boolean = false,
 )
 
 @Entity(tableName = "rules")

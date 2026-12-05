@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.18
+- Re-imported months refresh full descriptions without automatically adding entries, changing existing categories or notes, or applying a new closing balance. Financial differences require review.
+- Re-import protection survives app restarts and encrypted backup/restore. Schema 6 backups remain supported; schema 7 stores the protection flag.
+- Matching prevents stale add actions from duplicating reference-free entries after a description changes. Deleted entries stay deleted during upload.
+- Existing ledger records are preserved when new statement rows are added.
+- README rewritten with setup, import rules, CSV format, backup compatibility, signing and test instructions.
+
 ## 1.17
 - Statement uploads add the rows the app never saw straight away; only look-alikes of existing entries wait for review.
 - The Insights statement card shows each account's latest statement month instead of only the selected month.
