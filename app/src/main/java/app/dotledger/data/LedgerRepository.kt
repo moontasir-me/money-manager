@@ -190,12 +190,12 @@ class LedgerRepository(
      * own-account transfers, loans and DPS. Fixes data recorded by older versions; user-set
      * categories are kept.
      */
-    suspend fun rebuild() {
+    suspend fun rebuild(preserveExisting:Set<Long> = emptySet()) {
         mutations.run {
             val rules = rules()
             val senders = prefs.senderMap()
             val changed = mutableListOf<TxnEntity>()
-            for (t in dao.allTxns()) {
+            for (t in dao.allTxns().filter{it.id !in preserveExisting}) {
                 val body = t.body ?: continue
                 val direction = if (t.direction == Direction.OUT.name) Direction.OUT else Direction.IN
                 when (t.source) {
@@ -233,7 +233,7 @@ class LedgerRepository(
 
             val current = dao.allTxns()
             val transfers = TransferPairing.selfTransferIds(current)
-            dao.updateTxns(current.filter { it.id in transfers && it.category != Categories.SELF_TRANSFER }
+            dao.updateTxns(current.filter { it.id !in preserveExisting && !it.categoryLocked && it.id in transfers && it.category != Categories.SELF_TRANSFER }
                 .map { it.copy(category = Categories.SELF_TRANSFER) })
 
             dues.rebuild(dao.allTxns())

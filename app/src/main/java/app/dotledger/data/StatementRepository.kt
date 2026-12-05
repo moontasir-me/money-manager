@@ -105,9 +105,13 @@ class StatementRepository(
 
     /**
      * Matches a statement with recorded entries month by month (a bKash statement can span half a
-     * year), saves one summary per month, and records the closing balance.
+     * year). Repeat months refresh descriptions and review rows without changing the ledger.
      */
     suspend fun reconcile(account: Account, statement: Statement): Recon = mutations.run {
+        val existingEntries=dao.includingDeleted()
+        val existingMonths=(dao.allStatements().filter{it.account==account.name}.map{it.month}+
+            existingEntries.filter{it.account==account.name&&it.source==TxnSource.STATEMENT}.map{YearMonth.from(Util.dateOf(it.timestamp)).toString()}).toSet()
+        val existingIds=existingEntries.map{it.id}.toSet()
         for (month in statement.months) {
             val rows=statement.rows.filter { java.time.YearMonth.from(it.date)==month }
             val end=minOf(month.atEndOfMonth(), statement.coverageEnd ?: rows.maxOf{it.date})
@@ -116,16 +120,15 @@ class StatementRepository(
             dao.insertLines(rows.mapIndexed { i,r -> StatementLineEntity(lineKey="${account.name}:$month:$i", account=account.name,
                 month=month.toString(), day=r.date.toEpochDay(), amount=r.amount, fee=r.fee, balance=r.balance,
                 description=(if(r.uncertain) "[AMBIGUOUS] " else "")+r.desc, seconds=r.time?.toSecondOfDay(), trxId=r.trxId, coverageEnd=end.toEpochDay()) })
-            dao.upsertStatement(StatementEntity(account=account.name,month=month.toString(),rows=rows.size,matched=0,missing=rows.size,extra=0,closing=close,importedAt=System.currentTimeMillis()))
+            dao.upsertStatement(StatementEntity(account=account.name,month=month.toString(),rows=rows.size,matched=0,missing=rows.size,extra=0,closing=close,importedAt=System.currentTimeMillis(),descriptionOnly=month.toString() in existingMonths))
         }
         val first=combine(statement.months.map { refresh(account,it.toString()) })
-        // Rows the app never saw (bKash often sends no SMS) are added straight away. A row is held
-        // for review only when an unmatched app entry on the same side looks like it (±1 day, amount
-        // within 5% or ৳10), since that is probably the same payment recorded differently.
-        val clear=first.missing.filter { r -> !r.uncertain && first.extra.none { looksLike(it,r) } }
+        // First imports can fill clear gaps. Repeat months never insert entries or change snapshots.
+        // Look-alikes (same side, ±1 day, within 5% or ৳10) still need an explicit review decision.
+        val clear=first.missing.filter { r -> YearMonth.from(r.date).toString() !in existingMonths && !r.uncertain && first.extra.none { looksLike(it,r) } }
         if(clear.isEmpty()) return@run first
-        val (added,skipped)=insertRows(account,clear)
-        ledger.rebuild()
+        val (added,skipped)=insertRows(account,clear,restoreDeleted=false)
+        ledger.rebuild(preserveExisting=existingIds)
         combine(statement.months.map { refresh(account,it.toString()) }).copy(added=added,skipped=skipped)
     }
 
@@ -147,11 +150,13 @@ class StatementRepository(
         val old=dao.allStatements().first{it.account==account.name && it.month==month}
         dao.upsertStatement(old.copy(matched=result.matched,missing=result.missing.size+result.conflicts.size,extra=result.extra.size))
         val key="stmt:${account.name}:$month"
-        if(result.missing.isEmpty() && result.conflicts.isEmpty() && old.closing!=null) {
-            val end=LocalDate.ofEpochDay(lines.maxOf{it.coverageEnd})
-            ledger.addBalance(account,old.closing,Util.startOf(end.plusDays(1))-1,key,"STATEMENT")
-        } else dao.deleteBalance(key)
-        return result
+        if(!old.descriptionOnly) {
+            if(result.missing.isEmpty() && result.conflicts.isEmpty() && old.closing!=null) {
+                val end=LocalDate.ofEpochDay(lines.maxOf{it.coverageEnd})
+                ledger.addBalance(account,old.closing,Util.startOf(end.plusDays(1))-1,key,"STATEMENT")
+            } else dao.deleteBalance(key)
+        }
+        return result.copy(descriptionOnly=old.descriptionOnly)
     }
     private suspend fun recorded(account:String,rows:List<StmtRow>):List<AppTx> {
         if(rows.isEmpty())return emptyList()
@@ -171,24 +176,35 @@ class StatementRepository(
             val rows=(nearby+byReference).distinctBy{it.id}.map(::row)
             if(rows.isEmpty())return@run emptyList()
             val txns=recorded(transaction.account,rows)
-            Reconciler.reconcile(rows,txns).matches.filter{it.transactionId==transaction.id}
+            val result=Reconciler.reconcile(rows,txns)
+            // A unique reference can link the description even while its financial values need review.
+            val referencedConflicts=result.conflicts.filter {
+                it.row.trxId!=null&&it.recorded.trxId?.equals(it.row.trxId,true)==true
+            }.map{app.dotledger.statement.RowMatch(it.row,it.recorded.id)}
+            (result.matches+referencedConflicts).filter{it.transactionId==transaction.id}
         }
     }
 
     suspend fun refreshStored() = mutations.run {
         for(s in dao.allStatements()) if(dao.lines(s.account,s.month).isNotEmpty())refresh(Account.of(s.account),s.month)
     }
-    private fun combine(results:List<Recon>)=Recon(results.sumOf{it.matched},results.flatMap{it.missing},results.flatMap{it.extra}.distinctBy{it.id},conflicts=results.flatMap{it.conflicts},matches=results.flatMap{it.matches})
+    private fun combine(results:List<Recon>)=Recon(results.sumOf{it.matched},results.flatMap{it.missing},results.flatMap{it.extra}.distinctBy{it.id},conflicts=results.flatMap{it.conflicts},matches=results.flatMap{it.matches},descriptionOnly=results.isNotEmpty()&&results.all{it.descriptionOnly})
 
     suspend fun addMissing(account: Account, rows: List<StmtRow>): Recon = mutations.run {
         require(rows.none{it.uncertain}) { "Ambiguous columns: import a CSV with named debit/credit/fee columns" }
-        val (added,skipped)=insertRows(account,rows)
-        ledger.rebuild()
-        combine(rows.map{YearMonth.from(it.date)}.distinct().map { refresh(account,it.toString()) }).copy(added=added,skipped=skipped)
+        val existingIds=dao.allTxns().map{it.id}.toSet()
+        val checked=Reconciler.reconcile(rows,recorded(account.name,rows))
+        val (added,skipped)=insertRows(account,checked.missing,restoreDeleted=true)
+        if(added>0) {
+            for(month in checked.missing.map{YearMonth.from(it.date).toString()}.distinct())approveFinancialChanges(account,month)
+            ledger.rebuild(preserveExisting=existingIds)
+        }
+        combine(rows.map{YearMonth.from(it.date)}.distinct().map { refresh(account,it.toString()) })
+            .copy(added=added,skipped=skipped+checked.matched+checked.conflicts.size)
     }
 
     /** Inserts statement rows as entries; one already recorded (same TrxID or row identity) is skipped. */
-    private suspend fun insertRows(account: Account, rows: List<StmtRow>): Pair<Int,Int> {
+    private suspend fun insertRows(account: Account, rows: List<StmtRow>, restoreDeleted:Boolean): Pair<Int,Int> {
         val rules=dao.rules().associate{it.keyword to it.category}
         var added=0;var skipped=0
         val occurrences=hashMapOf<String,Int>()
@@ -203,23 +219,29 @@ class StatementRepository(
             occurrences[signature]=occurrence+1
             val key=r.trxId?.let{"trx:${account.name}:$it:${direction.name}"} ?: "s:${Util.sha1(signature)}:$occurrence"
             val existing=r.trxId?.let{dao.txnByTrxId(account.name,it)} ?: dao.txnByKey(key)
-            if(existing!=null && !existing.deleted) {skipped++;continue}
+            if(existing!=null && (!existing.deleted || !restoreDeleted)) {skipped++;continue}
             val name=r.desc.lineSequence().first().replace(TRX_TEXT," ").trim().trimEnd('/','·',' ').take(80)
             val time=r.time?.let{Util.startOf(r.date)+it.toSecondOfDay()*1000L} ?: Util.startOf(r.date)+NOON_MS
             val t=TxnEntity(id=existing?.id ?: 0,account=account.name,direction=direction.name,amount=kotlin.math.abs(r.amount),fee=r.fee,balanceAfter=r.balance,
-                trxId=r.trxId,category=existing?.category?.takeIf{existing.categoryLocked} ?: Categorizer.categorize(account,direction,r.desc,name,rules,SmsParser.tagFor(direction,r.desc)),
+                trxId=r.trxId,category=existing?.category ?: Categorizer.categorize(account,direction,r.desc,name,rules,SmsParser.tagFor(direction,r.desc)),
                 categoryLocked=existing?.categoryLocked ?: false,note=existing?.note,counterparty=name,timestamp=time,source=TxnSource.STATEMENT,body=r.desc,dedupeKey=key)
             if(existing!=null) {dao.updateTxn(t);added++} else if(dao.insertTxn(t)!=-1L)added++ else skipped++
         }
         return added to skipped
     }
+    private suspend fun approveFinancialChanges(account:Account,month:String) {
+        dao.allStatements().firstOrNull{it.account==account.name&&it.month==month}?.let{
+            dao.upsertStatement(it.copy(descriptionOnly=false))
+        }
+    }
     suspend fun resolve(account:Account,conflict:app.dotledger.statement.Discrepancy):Recon = mutations.run {
         val t=dao.txnById(conflict.recorded.id) ?: error("Entry no longer exists")
         val r=conflict.row;require(!r.uncertain)
+        approveFinancialChanges(account,YearMonth.from(r.date).toString())
         dao.deleteBalance("t:${t.dedupeKey}");dao.deleteTxnBalances(t.id)
         dao.updateTxn(t.copy(amount=kotlin.math.abs(r.amount),direction=if(r.amount<0) "OUT" else "IN",fee=r.fee,balanceAfter=r.balance,
             timestamp=Util.startOf(r.date)+(r.time?.toSecondOfDay()?.toLong()?.times(1000) ?: NOON_MS), source=TxnSource.STATEMENT,body=r.desc,sender=null))
-        ledger.rebuild()
+        ledger.rebuild(preserveExisting=dao.allTxns().map{it.id}.toSet())
         combine(dao.allStatements().filter{it.account==account.name}.map{refresh(account,it.month)})
     }
 

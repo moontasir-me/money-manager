@@ -11,7 +11,7 @@ import org.json.JSONObject
 class BackupRepository(private val db:AppDatabase,private val prefs:Prefs,private val mutations:Mutations) {
     private val tables=listOf("txns","balances","unmatched","rules","dues","statements","dps_events","statement_lines")
     private fun snapshot():ByteArray {
-        val root=JSONObject().put("format","ledger-full").put("version",1).put("schema",6).put("createdAt",System.currentTimeMillis())
+        val root=JSONObject().put("format","ledger-full").put("version",1).put("schema",7).put("createdAt",System.currentTimeMillis())
         val data=JSONObject();var size=0
         for(table in tables) {
             val list=JSONArray()
@@ -62,7 +62,7 @@ class BackupRepository(private val db:AppDatabase,private val prefs:Prefs,privat
     suspend fun restoreBytes(file:ByteArray,password:CharArray):Int = withContext(Dispatchers.IO) {
         val plain=try{BackupCrypto.decrypt(file,password)}catch(e:javax.crypto.AEADBadTagException){throw IllegalArgumentException("Wrong password or damaged backup. Nothing was restored.")}
         val root=try{JSONObject(plain.toString(Charsets.UTF_8))}finally{plain.fill(0)}
-        require(root.optString("format")=="ledger-full" && root.optInt("version")==1 && root.optInt("schema")==6){"Unsupported backup version"}
+        require(root.optString("format")=="ledger-full" && root.optInt("version")==1 && root.optInt("schema") in 6..7){"Unsupported backup version"}
         val data=root.getJSONObject("tables");require(data.keys().asSequence().toSet()==tables.toSet()) {"Incomplete backup"}
         val prepared=linkedMapOf<String,Pair<List<String>,List<Array<Any?>>>>();var count=0
         for(table in tables) {
@@ -71,7 +71,12 @@ class BackupRepository(private val db:AppDatabase,private val prefs:Prefs,privat
             val rows=data.getJSONArray(table);require(rows.length()<=200000)
             val list=mutableListOf<Array<Any?>>()
             for(i in 0 until rows.length()) {
-                val row=rows.getJSONObject(i);require(row.keys().asSequence().toSet()==columns.toSet()){ "Invalid $table columns" }
+                val row=rows.getJSONObject(i)
+                if(root.getInt("schema")==6 && table=="statements") {
+                    require(!row.has("descriptionOnly")){"Invalid legacy statement columns"}
+                    row.put("descriptionOnly",1)
+                }
+                require(row.keys().asSequence().toSet()==columns.toSet()){ "Invalid $table columns" }
                 val values=columns.map<String,Any?> { col ->
                     val v=row.opt(col)
                     if(v==JSONObject.NULL){require(col !in required);null}
@@ -81,7 +86,7 @@ class BackupRepository(private val db:AppDatabase,private val prefs:Prefs,privat
                         if(col in setOf("amount","fee","balance","balanceAfter","closing","principal","paid")) require(n in -app.dotledger.model.Money.MAX_PAISA..app.dotledger.model.Money.MAX_PAISA)
                         if(col in setOf("fee","paid","principal"))require(n>=0)
                         if(col=="id")require(n>0)
-                        if(col in setOf("deleted","categoryLocked","active","userStopped","weekly"))require(n==0L||n==1L)
+                        if(col in setOf("deleted","categoryLocked","active","userStopped","weekly","descriptionOnly"))require(n==0L||n==1L)
                         if(col=="everyDays")require(n in 0..3660)
                         if(col=="seconds")require(n in 0..86399)
                         if(col in setOf("timestamp","receivedAt","createdAt","importedAt")) require(n in 0..32503680000000L)

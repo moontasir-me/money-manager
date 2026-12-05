@@ -27,6 +27,13 @@ jobs:
       - name: Build release APK
         run: ./gradlew :app:assembleRelease
 
+      - name: Upload development APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ledger-development-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
   database-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 25
