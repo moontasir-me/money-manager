@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20
+- DPS payments added from a bKash statement join the provider's plan. They were filed under a separate "DPS" plan, which split the payment history and showed a monthly date.
+- DPS plans are weekly unless the provider says monthly or the payments are a calendar month apart.
+- A wrong monthly date saved by an earlier version is replaced with the weekly one; a manual "Paid" still counts for one installment.
+- With several running accounts at one provider, a payment goes to the one whose due date is nearest.
+
 ## 1.19
 - DPS: a bKash "DPS Payment" moves the running plan to its next date straight away, even after an older account at the same provider matured and before the provider confirms the payment. A payment that could belong to either of two running accounts is still left unassigned.
 - DPS maturity notices without an account number close the right plan when only one account can have matured.
