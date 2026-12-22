@@ -3,6 +3,7 @@ package app.dotledger
 import android.app.Application
 import app.dotledger.data.AppContainer
 import app.dotledger.notify.DueWorker
+import app.dotledger.notify.InboxWatcher
 import app.dotledger.notify.Notifier
 
 class LedgerApp : Application() {
@@ -14,6 +15,7 @@ class LedgerApp : Application() {
         container = AppContainer(this)
         Notifier.createChannels(this)
         DueWorker.schedule(this)
+        InboxWatcher.watch(this)
     }
 }
 

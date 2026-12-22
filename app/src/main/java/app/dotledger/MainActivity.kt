@@ -139,6 +139,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_TAB = "tab"
         const val EXTRA_MONTH = "month"
         const val TAB_STATS = 2
+        const val TAB_SETUP = 3
     }
 }
 

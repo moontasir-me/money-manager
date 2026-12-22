@@ -126,12 +126,17 @@ object DpsPlanner {
                 if (candidate != null) { wallets.remove(candidate); p.copy(time = candidate.time) } else p
             }
             val tails = confirmed.mapNotNull { it.accountTail }.distinct()
-            val merged = (confirmed + wallets.map { if (tails.size == 1) it.copy(accountTail = tails.single()) else it }).sortedBy { it.time }
+            val notices = maturities.filter { it.provider == provider }.sortedBy { it.time }.let { if (tails.size > 1) attribute(it, confirmed) else it }
+            val merged = (confirmed + when (tails.size) {
+                0 -> wallets
+                1 -> wallets.map { it.copy(accountTail = tails.single()) }
+                else -> assign(wallets, confirmed, notices)
+            }).sortedBy { it.time }
             val groups = merged.groupBy { it.accountTail }
             var seq = 0
             val inherited = source.mapNotNull { it.weekly }.lastOrNull()
             for ((tail, stream) in groups.entries.sortedBy { it.value.first().time }) {
-                val ends = maturities.filter { it.provider == provider && (it.accountTail == tail || it.accountTail == null && groups.size == 1) }.sortedBy { it.time }
+                val ends = notices.filter { it.accountTail == tail || it.accountTail == null && groups.size == 1 }
                 var current = mutableListOf<DpsPayment>()
                 var frequency = inherited
                 var generation = 0L
@@ -152,6 +157,42 @@ object DpsPlanner {
             }
         }
         return result.sortedBy { it.firstPaid }
+    }
+
+    /** Names the account of a maturity notice that doesn't state it, when only one account can have matured. */
+    private fun attribute(notices: List<DpsMaturity>, confirmed: List<DpsPayment>): List<DpsMaturity> {
+        val accounts = confirmed.filter { it.accountTail != null }.groupBy { it.accountTail }
+        val known = notices.filter { it.accountTail != null }.toMutableList()
+        return notices.map { n ->
+            if (n.accountTail != null) return@map n
+            val tail = accounts.filter { (tail, list) ->
+                val last = list.last().time
+                list.first().time <= n.time && last <= n.time && known.none { it.accountTail == tail && it.time >= last }
+            }.keys.singleOrNull() ?: return@map n
+            n.copy(accountTail = tail).also { known += it }
+        }
+    }
+
+    /**
+     * Gives each bKash payment the provider hasn't confirmed yet to the account it pays: one that is
+     * running at that moment with the same installment. If two accounts fit equally well it stays
+     * unassigned, because clearing the wrong account's reminder would hide a real due date.
+     */
+    private fun assign(wallets: List<DpsPayment>, confirmed: List<DpsPayment>, notices: List<DpsMaturity>): List<DpsPayment> {
+        val paid = confirmed.filter { it.accountTail != null }.groupByTo(mutableMapOf()) { it.accountTail }
+        return wallets.sortedBy { it.time }.map { w ->
+            val running = paid.mapValues { (tail, list) ->
+                val ends = notices.filter { it.accountTail == tail }.map { it.time }
+                val from = ends.filter { it < w.time }.maxOrNull() ?: Long.MIN_VALUE
+                val to = ends.filter { it >= w.time }.minOrNull() ?: Long.MAX_VALUE
+                list.filter { it.time > from && it.time <= to }
+            }.filterValues { list -> list.any { it.amount == w.amount } }
+            val started = running.filterValues { list -> list.any { it.time <= w.time } }.ifEmpty { running }
+            val tail = started.keys.singleOrNull()
+                ?: started.filterValues { list -> list.none { kotlin.math.abs(it.time - w.time) <= SAME_INSTALLMENT_MS } }.keys.singleOrNull()
+                ?: return@map w
+            w.copy(accountTail = tail).also { paid.getValue(tail) += it }
+        }
     }
 
     private fun build(provider: String, seq: Int, list: List<DpsPayment>, maturedAmount: Long?, inherited: Boolean?): DpsPlan {

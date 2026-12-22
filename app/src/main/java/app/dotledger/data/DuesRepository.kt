@@ -7,6 +7,8 @@ import app.dotledger.notify.Notifier
 import app.dotledger.notify.NoticeTone
 import app.dotledger.sms.DpsSms
 import app.dotledger.sms.ParseResult
+import app.dotledger.sms.SmsParser
+import app.dotledger.sms.TxnTag
 import app.dotledger.widget.DuesWidget
 import java.time.LocalDate
 
@@ -105,7 +107,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
     private suspend fun rebuildDps(txns: List<TxnEntity>): List<DpsPlan> {
         val events = dao.dpsEvents()
         val payments = txns
-            .filter { it.direction == Direction.OUT.name && it.category == Categories.DPS }
+            .filter { it.direction == Direction.OUT.name && isDps(it) }
             .map { DpsPayment(DpsSms.providerOf(it.counterparty ?: "DPS"), it.timestamp, it.amount) } +
             events.filter { it.type == INSTALLMENT }
                 .map { DpsPayment(it.provider, it.timestamp, it.amount, it.balance, it.weekly, it.accountTail) }
@@ -141,12 +143,20 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
             )
             if (old == null) kept += dao.insertDue(row) else {
                 dao.updateDue(row)
+                clearObsoleteReminder(old, row)
                 kept += old.id
             }
         }
-        existing.filter { it.id !in kept && !it.userStopped }.forEach { dao.deleteDue(it.id) }
+        existing.filter { it.id !in kept && !it.userStopped }.forEach {
+            dao.deleteDue(it.id)
+            Notifier.cancelReminder(context, it.id)
+        }
         return plans
     }
+
+    /** A "DPS Payment" SMS counts as an installment even if the entry was moved to another category. */
+    private fun isDps(t: TxnEntity) = t.category == Categories.DPS ||
+        t.source != TxnSource.MANUAL && SmsParser.tagFor(Direction.OUT, t.body.orEmpty()) == TxnTag.DPS
 
     private fun nextDue(lastPaid: Long, everyDays: Int): Long {
         val date = Util.dateOf(lastPaid)
@@ -190,7 +200,8 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
             val key = "${d.nextDue}:$stage"
             if (d.lastNotified == key) continue
             val text = when (stage) {
-                "late" -> "was due ${Util.dayLabel(d.nextDue)} — overdue"
+                "late" -> "was due ${Util.dayLabel(d.nextDue)}." +
+                    if (d.kind == DueKind.CUSTOM) "" else " No payment SMS found. Already paid? Open Ledger to mark it"
                 "0" -> "is due today"
                 "1" -> "is due tomorrow"
                 else -> "is due in $days days (${Util.dayLabel(d.nextDue)})"
