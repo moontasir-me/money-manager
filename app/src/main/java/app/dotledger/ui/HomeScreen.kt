@@ -89,10 +89,10 @@ fun HomeScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val conflicts=unread.count{it.reason!=null}
+        val conflicts=unread.count{it.reason!=null || app.dotledger.sms.SmsParser.looksLikePayment(it.body)}
         if(conflicts>0) item {
             Column(Modifier.fillMaxWidth().background(app.dotledger.ui.theme.NothingRed,RoundedCornerShape(24.dp)).padding(18.dp)) {
-                Body("$conflicts SMS conflicts need review",color=Color.White,size=15.sp)
+                Body("$conflicts payment SMS need${if(conflicts==1)"s" else ""} review",color=Color.White,size=15.sp)
                 Spacer(Modifier.height(6.dp));Caption("Settings → Messages → Not understood",color=Color.White.copy(alpha=.8f),maxLines=2,size=12.sp)
             }
         }

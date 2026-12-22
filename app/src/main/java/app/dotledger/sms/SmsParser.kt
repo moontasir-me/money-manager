@@ -174,6 +174,15 @@ object SmsParser {
 
     private val NOT_COMPLETED = Regex("(?i)\\b(?:failed|unsuccessful|declined|pending|cancelled|canceled|rejected|not\\s+successful|could\\s+not|insufficient\\s+(?:funds|balance))\\b")
 
+    private val PAYMENT_KIND = Regex("(?i)\\b(dps|loan|repayment|installment|instalment)\\b")
+
+    /**
+     * True when an unreadable SMS still looks like money moved (a TrxID, or a completed DPS / loan
+     * payment), so the user is told about it. Offers and failed payments don't count.
+     */
+    fun looksLikePayment(body: String): Boolean = !mentionsOtp(body) && !isNonCompleted(body) &&
+        (TRX.containsMatchIn(body) || PAYMENT_KIND.containsMatchIn(body) && MARKER.containsMatchIn(body) && body.any { it.isDigit() })
+
     fun isNonCompleted(body: String): Boolean = NOT_COMPLETED.containsMatchIn(body)
 
     fun parseBody(account: Account, body: String): ParseResult {

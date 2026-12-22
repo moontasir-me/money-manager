@@ -7,6 +7,7 @@ import android.provider.Telephony
 import app.dotledger.model.Account
 import app.dotledger.model.Categories
 import app.dotledger.model.Direction
+import app.dotledger.notify.Notifier
 import app.dotledger.sms.Categorizer
 import app.dotledger.sms.DpsSms
 import app.dotledger.sms.ParseResult
@@ -23,7 +24,13 @@ import java.time.format.DateTimeFormatter
 /** What happened to one SMS. */
 enum class Outcome { IGNORED, OTP, UNMATCHED, BALANCE, ADDED, DUPLICATE, DUE }
 
-data class ImportStats(val scanned: Int, val added: Int, val balances: Int, val otp: Int, val unmatched: Int)
+data class ImportStats(
+    val scanned: Int, val added: Int, val balances: Int, val otp: Int, val unmatched: Int,
+    /** Entries the live receiver had missed. */
+    val caught: Int = 0,
+    /** New payment-like messages that could not be read. */
+    val unread: Int = 0,
+)
 
 /** Transactions and balances: SMS ingestion, inbox import, manual entries, edits and export. */
 class LedgerRepository(
@@ -74,13 +81,14 @@ class LedgerRepository(
             is ParseResult.Unmatched -> {
                 // Keep for pattern tuning, but never anything that even mentions an OTP.
                 if (!SmsParser.mentionsOtp(body)) {
-                    dao.insertUnmatched(
+                    val id = dao.insertUnmatched(
                         UnmatchedEntity(
                             account = r.account.name, sender = sender, body = body, timestamp = timestamp,
                             dedupeKey = "u:" + keyFor(r.account, body),
                         ),
                     )
                     dao.trimUnmatched()
+                    if (live && id != -1L && SmsParser.looksLikePayment(body)) Notifier.unread(context, 1)
                 }
                 Outcome.UNMATCHED
             }
@@ -283,17 +291,30 @@ class LedgerRepository(
     /**
      * Catches SMS the live receiver missed (battery savers can block it): re-reads the inbox from
      * a little before the last sync. Cheap, because known messages are skipped as duplicates.
+     * [announce] notifies about what was caught; the open app shows it on screen instead.
      */
-    suspend fun syncRecent(resolver: ContentResolver): ImportStats {
+    suspend fun syncRecent(resolver: ContentResolver, announce: Boolean = false): ImportStats {
         if (!prefs.trackingEnabled) return ImportStats(0,0,0,0,0)
         val now = System.currentTimeMillis()
         val generation = prefs.generation
         val last = prefs.lastSyncAt
         val since = if (last > 0) last - SYNC_OVERLAP_MS else now - FIRST_SYNC_MS
+        val lastTxn = dao.includingDeleted().maxOfOrNull { it.id } ?: 0L
+        val lastUnread = dao.allUnmatched().maxOfOrNull { it.id } ?: 0L
         val stats = importInbox(resolver, since) {}
         if(stats.added>0 || stats.balances>0) rebuild()
         if (generation == prefs.generation) prefs.lastSyncAt = now
-        return stats
+        // The first sync reads history, so nothing in it was "missed".
+        if (last <= 0 || generation != prefs.generation) return stats
+        val caught = dao.allTxns().filter { it.id > lastTxn && it.source == TxnSource.SMS }
+        val unread = dao.allUnmatched().count { it.id > lastUnread && SmsParser.looksLikePayment(it.body) }
+        if (announce) {
+            if (caught.isNotEmpty()) Notifier.caught(context, caught.map {
+                "${it.acc().label} · ${it.counterparty ?: it.category} · ৳${Util.money(it.amount)}"
+            })
+            if (unread > 0) Notifier.unread(context, unread)
+        }
+        return stats.copy(caught = caught.size, unread = unread)
     }
 
     /** Re-runs the parser over stored unrecognised SMS (after sender or parser changes). */

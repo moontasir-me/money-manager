@@ -4,6 +4,7 @@ import app.dotledger.model.Account
 import app.dotledger.model.Categories
 import app.dotledger.model.Direction
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -318,5 +319,13 @@ class SmsParserTest {
         val t = txn("Telecharge", b)
         assertEquals(Account.PHONE, t.account); assertEquals(Direction.IN, t.direction)
         assertEquals(56_300L, t.amount); assertEquals("000303210525", t.trxId); assertEquals(Categories.TOP_UP, catT(t, b))
+    }
+
+    @Test fun unreadablePaymentsAreFlaggedButOffersAreNot() {
+        assertTrue(SmsParser.looksLikePayment("Your DPS instalment for December was received. Ref 8812"))
+        assertTrue(SmsParser.looksLikePayment("Done. TrxID DLL00AAAA0 at 21/12/2026 13:09"))
+        assertFalse(SmsParser.looksLikePayment("Get Tk 50 cashback on your next recharge!"))
+        assertFalse(SmsParser.looksLikePayment("DPS Payment of Tk 1,000 failed due to insufficient balance."))
+        assertFalse(SmsParser.looksLikePayment("Your OTP is 123456 for DPS payment"))
     }
 }

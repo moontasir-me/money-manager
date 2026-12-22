@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 import app.dotledger.container
+import app.dotledger.notify.catchUp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,8 @@ class SmsReceiver : BroadcastReceiver() {
                     val time = messages.first().timestampMillis.takeIf { it > 0 } ?: System.currentTimeMillis()
                     runCatching { container.ledger.ingest(sender, body, time, live = true) }
                 }
+                // Earlier SMS may have been missed; read them before deciding what is still unpaid.
+                catchUp(context.applicationContext)
                 runCatching { container.dues.sendDueReminders() }
             } finally {
                 pending.finish()

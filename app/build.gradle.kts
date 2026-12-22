@@ -22,8 +22,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "app.dotledger.AuditInstrumentation"
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.18"
+        versionCode = 20
+        versionName = "1.19"
     }
 
     signingConfigs {

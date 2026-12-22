@@ -8,11 +8,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Telephony
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -70,6 +74,18 @@ object Notifier {
         post(ctx,CH_DUES,500000+account.ordinal,"${account.label} low balance · ৳${app.dotledger.ui.Fmt.money(amount)}",
             "Below your ৳${app.dotledger.ui.Fmt.money(limit)} limit. Open Ledger to review.",tone=NoticeTone.URGENT)
 
+    /** Payments found in the inbox that the live receiver never delivered. */
+    fun caught(ctx: Context, lines: List<String>) = post(
+        ctx, CH_ACTIVITY, 300_002, if (lines.size == 1) "Missed SMS added" else "${lines.size} missed SMS added",
+        lines.takeLast(5).joinToString("\n"), tone = NoticeTone.SUCCESS,
+    )
+
+    /** Payment-like messages the parser could not read. */
+    fun unread(ctx: Context, count: Int) = post(
+        ctx, CH_DUES, 300_003, if (count == 1) "A payment SMS wasn't read" else "$count payment SMS weren't read",
+        "Not recorded yet. See Settings → Not understood.", tab = MainActivity.TAB_SETUP, tone = NoticeTone.WARNING,
+    )
+
     /** Opens that month's detail. */
     fun summary(ctx: Context, month: java.time.YearMonth, title: String, text: String) =
         post(ctx, CH_ACTIVITY, 300_001, title, text, tab = MainActivity.TAB_STATS, month = month.toString())
@@ -102,13 +118,11 @@ object Notifier {
     }
 }
 
-/** Runs twice a day; each reminder stage fires once (3 days before, 1 day before, on the day, overdue). */
+/** Runs every few hours; each reminder stage fires once (3 days before, 1 day before, on the day, overdue). */
 class DueWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val container = applicationContext.container
-        val canReadSms = ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.READ_SMS) ==
-            PackageManager.PERMISSION_GRANTED
-        if (canReadSms) runCatching { container.ledger.syncRecent(applicationContext.contentResolver) }
+        catchUp(applicationContext)
         container.ledger.checkAlerts()
         container.dues.sendDueReminders()
         container.statements.sendMonthlySummary()
@@ -120,8 +134,45 @@ class DueWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, p
     companion object {
         fun schedule(ctx: Context) {
             WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
-                "dues", ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<DueWorker>(12, TimeUnit.HOURS).build(),
+                "dues", ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<DueWorker>(4, TimeUnit.HOURS).build(),
+            )
+        }
+    }
+}
+
+/** Adds inbox SMS the live receiver missed, so a reminder is never sent for something already paid. */
+suspend fun catchUp(ctx: Context) {
+    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return
+    runCatching { ctx.container.ledger.syncRecent(ctx.contentResolver, announce = true) }
+}
+
+/**
+ * Woken by Android when the SMS inbox changes, even if the live broadcast never reached the app.
+ * The delay lets the live receiver record the message first.
+ */
+class InboxWatcher(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        try {
+            catchUp(applicationContext)
+            runCatching { applicationContext.container.ledger.checkAlerts() }
+            runCatching { applicationContext.container.dues.sendDueReminders() }
+        } finally {
+            // Content triggers fire once; queue the next one behind this run.
+            watch(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        }
+        return Result.success()
+    }
+
+    companion object {
+        fun watch(ctx: Context, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
+            val inboxChanged = Constraints.Builder()
+                .addContentUriTrigger(Telephony.Sms.CONTENT_URI, true)
+                .setTriggerContentUpdateDelay(20, TimeUnit.SECONDS)
+                .setTriggerContentMaxDelay(2, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork(
+                "inbox", policy, OneTimeWorkRequestBuilder<InboxWatcher>().setConstraints(inboxChanged).build(),
             )
         }
     }

@@ -68,4 +68,50 @@ class DpsTest {
         val p = listOf(at(2026, 8, 5), at(2026, 9, 5), at(2026, 10, 5)).map { DpsPayment("IDLC", it, 500_000) }
         assertEquals(0, DpsPlanner.plan(p, emptyList()).single().everyDays)
     }
+
+    private fun confirmed(t: Long, tail: String, balance: Long) =
+        DpsPayment("IDLC", t, 100_000, balance = balance * 100, weekly = true, accountTail = tail)
+
+    /** An old account that matured, then a new account confirmed on 7 and 14 December. */
+    private fun twoAccounts() = listOf(
+        confirmed(at(2026, 10, 28), "3272", 25_000), confirmed(at(2026, 11, 4), "3272", 26_000),
+        confirmed(at(2026, 12, 7), "4455", 1_000), confirmed(at(2026, 12, 14), "4455", 2_000),
+    )
+
+    @Test fun bkashPaymentCountsBeforeTheProviderConfirmsIt() {
+        val paid = at(2026, 12, 21, 13)
+        for (tail in listOf("3272", null)) {
+            val plans = DpsPlanner.plan(
+                twoAccounts() + DpsPayment("IDLC", paid, 100_000),
+                listOf(DpsMaturity("IDLC", at(2026, 11, 11), 2_650_575, tail)),
+            )
+            assertEquals("maturity tail $tail", listOf("3272", "4455"), plans.map { it.accountTail })
+            assertTrue(plans[0].matured)
+            assertFalse(plans[1].matured)
+            assertEquals(paid, plans[1].lastPaid)
+            assertEquals(300_000L, plans[1].saved)
+        }
+    }
+
+    @Test fun firstPaymentOfANewAccountIsNotLeftUnassigned() {
+        val plans = DpsPlanner.plan(
+            twoAccounts() + DpsPayment("IDLC", at(2026, 11, 30), 100_000),
+            listOf(DpsMaturity("IDLC", at(2026, 11, 11), 2_650_575, "3272")),
+        )
+        assertEquals(listOf("3272", "4455"), plans.map { it.accountTail })
+        assertEquals(at(2026, 11, 30), plans[1].firstPaid)
+    }
+
+    @Test fun paymentThatCouldBelongToEitherAccountIsNotGuessed() {
+        val p = listOf(confirmed(at(2026, 12, 14), "1111", 5_000), confirmed(at(2026, 12, 14, 13), "2222", 5_000))
+        val plans = DpsPlanner.plan(p + DpsPayment("IDLC", at(2026, 12, 21), 100_000), emptyList())
+        assertEquals(setOf("1111", "2222", null), plans.map { it.accountTail }.toSet())
+        // Once one account is confirmed for that week, the other payment can only be the second account's.
+        val both = DpsPlanner.plan(
+            p + confirmed(at(2026, 12, 21), "1111", 6_000) + DpsPayment("IDLC", at(2026, 12, 21, 11), 100_000) +
+                DpsPayment("IDLC", at(2026, 12, 21, 13), 100_000),
+            emptyList(),
+        )
+        assertEquals(setOf("1111", "2222"), both.map { it.accountTail }.toSet())
+    }
 }

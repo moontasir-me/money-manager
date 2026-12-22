@@ -96,6 +96,10 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         notifGranted = Notifier.allowed(getApplication())
         viewModelScope.launch {
             if (smsGranted && !importing && !refreshing) runCatching { ledger.syncRecent(getApplication<Application>().contentResolver) }
+                .onSuccess { s ->
+                    if (s.unread > 0) refreshMessage = "${s.unread} payment SMS need review"
+                    else if (s.caught > 0) refreshMessage = "${s.caught} missed SMS added"
+                }
             lastSync = prefs.lastSyncAt
             runCatching { ledger.checkAlerts() }
             runCatching { duesRepo.sendDueReminders() }
@@ -128,7 +132,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
                 ledger.checkAlerts();duesRepo.sendDueReminders();DuesWidget.refresh(getApplication())
                 lastSync=prefs.lastSyncAt
                 refreshMessage=when {
-                    stats.unmatched>0 -> "${stats.unmatched} messages need review"
+                    stats.unread>0 -> "${stats.unread} payment SMS need review"
                     stats.added+stats.balances>0 -> "${stats.added+stats.balances} updates"
                     else -> "Up to date"
                 }
@@ -358,7 +362,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         const val DAY_MS = 24 * 60 * 60 * 1000L
 
         /** Bump when stored data needs a rebuild after an update. */
-        const val DATA_VERSION = 8
+        const val DATA_VERSION = 9
         const val UPGRADE_IMPORT_DAYS = 365L
     }
 }

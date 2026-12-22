@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.19
+- DPS: a bKash "DPS Payment" moves the running plan to its next date straight away, even after an older account at the same provider matured and before the provider confirms the payment. A payment that could belong to either of two running accounts is still left unassigned.
+- DPS maturity notices without an account number close the right plan when only one account can have matured.
+- A paid or replaced DPS plan also clears the reminder already on screen.
+- Missed SMS: the inbox is re-checked when it changes, when another SMS arrives and every 4 hours, always before a reminder is sent. Added entries are announced.
+- Payment-like SMS that can't be read now raise a notification and a Home notice instead of only appearing in Settings.
+- Overdue loan and DPS reminders say when no payment SMS was found.
+
 ## 1.18
 - Re-imported months refresh full descriptions without automatically adding entries, changing existing categories or notes, or applying a new closing balance. Financial differences require review.
 - Re-import protection survives app restarts and encrypted backup/restore. Schema 6 backups remain supported; schema 7 stores the protection flag.

@@ -21,7 +21,7 @@ class AuditInstrumentation:Instrumentation() {
         val status=Bundle().apply{putString("class",this@AuditInstrumentation.javaClass.name);putString("test","migrationAndPersistenceSuite");putInt("numtests",1);putInt("current",1)}
         sendStatus(1,status)
         try {
-            runBlocking { migrations();persistence();statementReimports();if(android.os.Build.VERSION.SDK_INT>=35)statementButtons() }
+            runBlocking { migrations();persistence();missedDps();statementReimports();if(android.os.Build.VERSION.SDK_INT>=35)statementButtons() }
             sendStatus(0,status)
             finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PASS: $checks Android migration/persistence assertions\n")})
         } catch(e:Throwable) {
@@ -309,6 +309,53 @@ class AuditInstrumentation:Instrumentation() {
             val ledger=LedgerRepository(ctx,dao,prefs,dues,gate);val statements=StatementRepository(ctx,dao,prefs,ledger,gate)
             val before=dao.allBalances();statements.refreshStored()
             verify(dao.allStatements().filter{it.account in listOf("EBL","DBBL")}.all{it.descriptionOnly}&&dao.allBalances()==before,"re-import protection remains active after reopening the database")
+        }
+        targetContext.deleteDatabase(name)
+    }
+    /** A bKash DPS SMS the live receiver missed: the inbox check must record it and clear the posted reminder. */
+    private suspend fun missedDps() {
+        if(android.os.Build.VERSION.SDK_INT<29) return
+        val name="missed-dps.db";targetContext.deleteDatabase(name)
+        val ctx=object:ContextWrapper(targetContext){override fun getSharedPreferences(name:String,mode:Int)=baseContext.getSharedPreferences("missed-$name",mode)}
+        ctx.getSharedPreferences("ledger",Context.MODE_PRIVATE).edit().clear().commit()
+        AppDatabase.create(targetContext,name).scoped { db ->
+            val dao=db.dao();val prefs=Prefs(ctx);val gate=Mutations(db);val dues=DuesRepository(ctx,dao,gate)
+            val ledger=LedgerRepository(ctx,dao,prefs,dues,gate)
+            val manager=targetContext.getSystemService(NotificationManager::class.java);manager.cancelAll()
+            val now=System.currentTimeMillis();val day=86400000L
+            fun idlc(tail:String,balance:String)="BDT 1,000 has been successfully deposited as installment in your IDLC Weekly DPS A/C 015200000000$tail. Current Balance is BDT $balance."
+            ledger.ingest("IDLC",idlc("1111","26,000"),now-49*day)
+            ledger.ingest("IDLC","Dear Client, maturity amount of BDT 26,505.75 against your IDLC Weekly DPS has been transferred.",now-42*day)
+            ledger.ingest("IDLC",idlc("2222","1,000"),now-14*day)
+            ledger.ingest("IDLC",idlc("2222","2,000"),now-7*day)
+            ledger.rebuild();dues.sendDueReminders()
+            val before=dao.activeDues().single()
+            verify(before.title.contains("2222")&&before.nextDue==LocalDate.now().toEpochDay(),"only the running DPS account is due today")
+            posted(manager,(10000+before.id).toInt())
+            val paidAt=java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(now))
+            val messages=listOf("Congratulations! DPS Payment of Tk 1,000.00 to IDLC Finance PLC is successful.  Balance Tk 239.00. TrxID DPSMISSED1 at $paidAt",
+                "Your DPS instalment was received. Reference pending review 8812".replace("pending ","for "))
+            val inbox=ContentResolver.wrap(object:ContentProvider() {
+                override fun onCreate()=true
+                override fun getType(uri:android.net.Uri):String?=null
+                override fun insert(uri:android.net.Uri,values:ContentValues?):android.net.Uri?=null
+                override fun delete(uri:android.net.Uri,selection:String?,selectionArgs:Array<out String>?)=0
+                override fun update(uri:android.net.Uri,values:ContentValues?,selection:String?,selectionArgs:Array<out String>?)=0
+                override fun query(uri:android.net.Uri,projection:Array<out String>?,selection:String?,selectionArgs:Array<out String>?,sortOrder:String?):android.database.Cursor =
+                    android.database.MatrixCursor(arrayOf("address","body","date")).apply { messages.forEach { addRow(arrayOf<Any>("bKash",it,now)) } }
+            })
+            prefs.lastSyncAt=now-day
+            val stats=ledger.syncRecent(inbox,announce=true)
+            verify(stats.caught==1&&stats.unread==1,"inbox check reports one missed and one unreadable payment SMS")
+            val after=dao.activeDues().single()
+            verify(after.id==before.id&&after.nextDue==before.nextDue+7,"missed bKash DPS payment moves the running plan one week ahead")
+            awaitUi("paid DPS reminder is cleared"){manager.activeNotifications.none{it.id==(10000+before.id).toInt()}}
+            posted(manager,300002);posted(manager,300003)
+            dues.sendDueReminders()
+            verify(manager.activeNotifications.none{it.id==(10000+before.id).toInt()},"paid DPS reminder does not come back")
+            manager.cancelAll()
+            val again=ledger.syncRecent(inbox,announce=true)
+            verify(again.caught==0&&again.unread==0,"known messages are not announced twice")
         }
         targetContext.deleteDatabase(name)
     }
