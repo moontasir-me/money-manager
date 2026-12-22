@@ -65,6 +65,17 @@ object DpsSms {
     /** "IDLC Finance PLC" → "IDLC": the provider key shared by bKash payment SMS and provider SMS. */
     fun providerOf(name: String): String = name.trim().split(Regex("\\s+")).first().uppercase()
 
+    /**
+     * Provider of a recorded DPS payment. Statement rows carry the transaction type in front of the
+     * name ("DPS Payment · IDLC Finance PLC"), sometimes with the name only on the next line.
+     */
+    fun providerOf(counterparty: String?, statementText: String?): String =
+        WORD.findAll(counterparty.orEmpty() + "\n" + statementText.orEmpty()).map { it.value.uppercase() }
+            .firstOrNull { it !in NOT_A_NAME } ?: "DPS"
+
+    private val WORD = Regex("[A-Za-z][A-Za-z&]+")
+    private val NOT_A_NAME = setOf("DPS", "PAYMENT", "INSTALLMENT", "INSTALMENT", "DEPOSIT", "WEEKLY", "MONTHLY", "TO", "FOR", "OF", "TRX", "TRXID", "ID")
+
     private fun frequency(word: String): Boolean? = when (word.lowercase()) {
         "weekly" -> true
         "monthly" -> false

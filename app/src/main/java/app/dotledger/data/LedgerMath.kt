@@ -3,6 +3,9 @@ package app.dotledger.data
 import app.dotledger.model.Account
 import app.dotledger.model.Categories
 import app.dotledger.model.Direction
+import app.dotledger.sms.DpsSms
+import app.dotledger.sms.SmsParser
+import app.dotledger.sms.TxnTag
 import java.time.LocalDate
 import kotlin.math.abs
 
@@ -111,6 +114,25 @@ data class DpsPlan(
  * A maturity notice ends the plan; later payments start the next one.
  */
 object DpsPlanner {
+    /** Wallet installments among the recorded entries. A "DPS Payment" counts even if moved to another category. */
+    fun walletPayments(txns: List<TxnEntity>): List<DpsPayment> = txns
+        .filter { it.direction == Direction.OUT.name && (it.category == Categories.DPS ||
+            it.source != TxnSource.MANUAL && SmsParser.tagFor(Direction.OUT, it.body.orEmpty()) == TxnTag.DPS) }
+        .map { DpsPayment(DpsSms.providerOf(it.counterparty, it.body.takeIf { _ -> it.source == TxnSource.STATEMENT }), it.timestamp, it.amount) }
+
+    /** The day after [lastPaid] on which the plan is due again. */
+    fun nextDue(lastPaid: LocalDate, everyDays: Int): LocalDate =
+        if (everyDays > 0) lastPaid.plusDays(everyDays.toLong()) else lastPaid.plusMonths(1)
+
+    /**
+     * Keeps a manual "Paid", which is at most one interval ahead of the recorded payments. Any other
+     * later date was computed with the wrong interval and is dropped.
+     */
+    fun keepManual(old: DueEntity?, computed: Long, everyDays: Int): Long {
+        val oneAhead = nextDue(LocalDate.ofEpochDay(computed), everyDays).toEpochDay()
+        return old?.nextDue?.takeIf { old.everyDays == everyDays && it in computed..oneAhead } ?: computed
+    }
+
     private const val DAY_MS = 24 * 60 * 60 * 1000L
     private const val SAME_INSTALLMENT_MS = 2 * DAY_MS
     const val WEEKLY = 7
@@ -175,8 +197,8 @@ object DpsPlanner {
 
     /**
      * Gives each bKash payment the provider hasn't confirmed yet to the account it pays: one that is
-     * running at that moment with the same installment. If two accounts fit equally well it stays
-     * unassigned, because clearing the wrong account's reminder would hide a real due date.
+     * running at that moment with the same installment. With several, it is the one whose due date is
+     * nearest; the provider's own SMS later confirms or corrects it.
      */
     private fun assign(wallets: List<DpsPayment>, confirmed: List<DpsPayment>, notices: List<DpsMaturity>): List<DpsPayment> {
         val paid = confirmed.filter { it.accountTail != null }.groupByTo(mutableMapOf()) { it.accountTail }
@@ -188,16 +210,18 @@ object DpsPlanner {
                 list.filter { it.time > from && it.time <= to }
             }.filterValues { list -> list.any { it.amount == w.amount } }
             val started = running.filterValues { list -> list.any { it.time <= w.time } }.ifEmpty { running }
-            val tail = started.keys.singleOrNull()
-                ?: started.filterValues { list -> list.none { kotlin.math.abs(it.time - w.time) <= SAME_INSTALLMENT_MS } }.keys.singleOrNull()
-                ?: return@map w
+            val tail = started.minByOrNull { (_, list) ->
+                val every = if (list.mapNotNull { it.weekly }.lastOrNull() == false) 30 else WEEKLY
+                kotlin.math.abs(w.time - (list.filter { it.time <= w.time }.maxOfOrNull { it.time } ?: list.minOf { it.time }) - every * DAY_MS)
+            }?.key ?: return@map w
             w.copy(accountTail = tail).also { paid.getValue(tail) += it }
         }
     }
 
     private fun build(provider: String, seq: Int, list: List<DpsPayment>, maturedAmount: Long?, inherited: Boolean?): DpsPlan {
         val stated = list.mapNotNull { it.weekly }.lastOrNull()
-        val weekly = stated ?: inferWeekly(list) ?: inherited ?: false
+        // The provider's own word first, then the payment dates; a plan with neither is weekly.
+        val weekly = stated ?: inherited ?: inferWeekly(list) ?: true
         val last = list.last()
         val snapshotIndex = list.indexOfLast { it.balance != null }
         val saved = if (snapshotIndex >= 0) list[snapshotIndex].balance!! + list.drop(snapshotIndex+1).sumOf { it.amount } else list.sumOf { it.amount }
@@ -207,6 +231,7 @@ object DpsPlanner {
     private fun inferWeekly(list: List<DpsPayment>): Boolean? {
         if (list.size < 2) return null
         val gaps = list.zipWithNext { a,b -> (b.time-a.time)/DAY_MS }.sorted()
-        return gaps[gaps.size/2] <= 10
+        // Only calendar-month gaps mean monthly; two or three weeks is a weekly plan with a payment missing.
+        return gaps[gaps.size/2] !in 29..32
     }
 }

@@ -102,16 +102,57 @@ class DpsTest {
         assertEquals(at(2026, 11, 30), plans[1].firstPaid)
     }
 
-    @Test fun paymentThatCouldBelongToEitherAccountIsNotGuessed() {
-        val p = listOf(confirmed(at(2026, 12, 14), "1111", 5_000), confirmed(at(2026, 12, 14, 13), "2222", 5_000))
-        val plans = DpsPlanner.plan(p + DpsPayment("IDLC", at(2026, 12, 21), 100_000), emptyList())
-        assertEquals(setOf("1111", "2222", null), plans.map { it.accountTail }.toSet())
-        // Once one account is confirmed for that week, the other payment can only be the second account's.
-        val both = DpsPlanner.plan(
-            p + confirmed(at(2026, 12, 21), "1111", 6_000) + DpsPayment("IDLC", at(2026, 12, 21, 11), 100_000) +
-                DpsPayment("IDLC", at(2026, 12, 21, 13), 100_000),
-            emptyList(),
+    @Test fun paymentGoesToTheRunningAccountThatIsDue() {
+        // Two weekly plans of the same amount: "1111" is due on the 21st, "2222" on the 24th.
+        val p = listOf(confirmed(at(2026, 12, 14), "1111", 5_000), confirmed(at(2026, 12, 17), "2222", 5_000))
+        val plans = DpsPlanner.plan(p + DpsPayment("IDLC", at(2026, 12, 21), 100_000), emptyList()).associateBy { it.accountTail }
+        assertEquals(setOf("1111", "2222"), plans.keys)
+        assertEquals(at(2026, 12, 21), plans.getValue("1111").lastPaid)
+        assertEquals(at(2026, 12, 17), plans.getValue("2222").lastPaid)
+        // Both due the same day and both paid: each gets one.
+        val same = listOf(confirmed(at(2026, 12, 14), "1111", 5_000), confirmed(at(2026, 12, 14, 13), "2222", 5_000))
+        val both = DpsPlanner.plan(same + DpsPayment("IDLC", at(2026, 12, 21), 100_000) + DpsPayment("IDLC", at(2026, 12, 21, 13), 100_000), emptyList())
+        assertEquals(listOf(LocalDate.of(2026, 12, 21), LocalDate.of(2026, 12, 21)), both.map { Util.dateOf(it.lastPaid) })
+    }
+
+    private fun entry(id: Long, time: Long, name: String?, body: String, source: String) = TxnEntity(
+        id = id, account = "BKASH", direction = "OUT", amount = 100_000, category = "DPS", counterparty = name,
+        body = body, timestamp = time, source = source, dedupeKey = "k$id",
+    )
+
+    @Test fun statementAndSmsPaymentsAreOneWeeklyPlan() {
+        val sms = "Congratulations! DPS Payment of Tk 1,000.00 to IDLC Finance PLC is successful."
+        val txns = listOf(
+            entry(1, at(2026, 11, 23), "IDLC Finance PLC", sms, TxnSource.SMS),
+            entry(2, at(2026, 11, 30), "DPS Payment · IDLC Finance PLC", "DPS Payment · IDLC Finance PLC", TxnSource.STATEMENT),
+            entry(3, at(2026, 12, 7), "DPS Payment IDLC Finance PLC", "DPS Payment IDLC Finance PLC /", TxnSource.STATEMENT),
+            entry(4, at(2026, 12, 14), "DPS Payment", "DPS Payment\nIDLC Finance PLC", TxnSource.STATEMENT),
+            entry(5, at(2026, 12, 21), "IDLC Finance PLC", sms, TxnSource.SMS),
         )
-        assertEquals(setOf("1111", "2222"), both.map { it.accountTail }.toSet())
+        val plan = DpsPlanner.plan(DpsPlanner.walletPayments(txns), emptyList()).single()
+        assertEquals("IDLC", plan.provider)
+        assertEquals(5, plan.installments)
+        assertEquals(DpsPlanner.WEEKLY, plan.everyDays)
+        assertEquals(LocalDate.of(2026, 12, 28), DpsPlanner.nextDue(Util.dateOf(plan.lastPaid), plan.everyDays))
+    }
+
+    @Test fun plansAreWeeklyUnlessThePaymentsAreMonthly() {
+        fun every(vararg t: Long) = DpsPlanner.plan(t.map { DpsPayment("IDLC", it, 100_000) }, emptyList()).single().everyDays
+        assertEquals("a single payment", DpsPlanner.WEEKLY, every(at(2026, 12, 21)))
+        assertEquals("a missed week", DpsPlanner.WEEKLY, every(at(2026, 12, 7), at(2026, 12, 21)))
+        assertEquals("monthly dates", 0, every(at(2026, 10, 5), at(2026, 11, 5), at(2026, 12, 5)))
+        // The provider's own word wins over a gap in the recorded history.
+        val stated = DpsPlanner.plan(listOf(confirmed(at(2026, 11, 21), "4455", 1_000), DpsPayment("IDLC", at(2026, 12, 21), 100_000)), emptyList())
+        assertEquals(DpsPlanner.WEEKLY, stated.single().everyDays)
+    }
+
+    @Test fun aWrongMonthlyDateDoesNotSurvive() {
+        val computed = LocalDate.of(2026, 12, 28).toEpochDay()
+        fun due(next: LocalDate, every: Int) = DueEntity(kind = DueKind.DPS, title = "IDLC DPS", amount = 100_000, firstDue = 0,
+            nextDue = next.toEpochDay(), createdAt = 0, dedupeKey = "d", everyDays = every)
+        assertEquals(computed, DpsPlanner.keepManual(due(LocalDate.of(2027, 1, 21), 0), computed, 7))
+        assertEquals("date left behind by an older version", computed, DpsPlanner.keepManual(due(LocalDate.of(2027, 1, 21), 7), computed, 7))
+        assertEquals("one manual Paid is kept", computed + 7, DpsPlanner.keepManual(due(LocalDate.of(2027, 1, 4), 7), computed, 7))
+        assertEquals(computed, DpsPlanner.keepManual(null, computed, 7))
     }
 }

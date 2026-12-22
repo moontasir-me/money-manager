@@ -7,8 +7,6 @@ import app.dotledger.notify.Notifier
 import app.dotledger.notify.NoticeTone
 import app.dotledger.sms.DpsSms
 import app.dotledger.sms.ParseResult
-import app.dotledger.sms.SmsParser
-import app.dotledger.sms.TxnTag
 import app.dotledger.widget.DuesWidget
 import java.time.LocalDate
 
@@ -84,7 +82,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
             Notifier.activity(context,"$provider maturity needs review","More than one DPS account is active. Review the account before stopping its reminders.",tone=NoticeTone.WARNING)
             return@run
         }
-        val plan = relevant.maxByOrNull { it.seq } ?: return@run
+        val plan = relevant.maxByOrNull { it.lastPaid } ?: return@run
         val every = if (plan.everyDays == DpsPlanner.WEEKLY) "weekly" else "monthly"
         if (plan.matured) {
             Notifier.dps(
@@ -106,9 +104,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
      */
     private suspend fun rebuildDps(txns: List<TxnEntity>): List<DpsPlan> {
         val events = dao.dpsEvents()
-        val payments = txns
-            .filter { it.direction == Direction.OUT.name && isDps(it) }
-            .map { DpsPayment(DpsSms.providerOf(it.counterparty ?: "DPS"), it.timestamp, it.amount) } +
+        val payments = DpsPlanner.walletPayments(txns) +
             events.filter { it.type == INSTALLMENT }
                 .map { DpsPayment(it.provider, it.timestamp, it.amount, it.balance, it.weekly, it.accountTail) }
         val maturities = events.filter { it.type == MATURED }.map { DpsMaturity(it.provider, it.timestamp, it.amount, it.accountTail) }
@@ -131,7 +127,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
                 amount = plan.amount,
                 firstDue = Util.dateOf(plan.firstPaid).toEpochDay(),
                 // A manual "Paid" on the same plan may have moved it further ahead.
-                nextDue = if (same != null) maxOf(same.nextDue, computed) else computed,
+                nextDue = DpsPlanner.keepManual(same, computed, plan.everyDays),
                 paid = plan.saved,
                 principal = plan.maturedAmount,
                 active = !plan.matured && old?.userStopped != true,
@@ -154,14 +150,8 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
         return plans
     }
 
-    /** A "DPS Payment" SMS counts as an installment even if the entry was moved to another category. */
-    private fun isDps(t: TxnEntity) = t.category == Categories.DPS ||
-        t.source != TxnSource.MANUAL && SmsParser.tagFor(Direction.OUT, t.body.orEmpty()) == TxnTag.DPS
-
-    private fun nextDue(lastPaid: Long, everyDays: Int): Long {
-        val date = Util.dateOf(lastPaid)
-        return (if (everyDays > 0) date.plusDays(everyDays.toLong()) else date.plusMonths(1)).toEpochDay()
-    }
+    private fun nextDue(lastPaid: Long, everyDays: Int): Long =
+        DpsPlanner.nextDue(Util.dateOf(lastPaid), everyDays).toEpochDay()
 
     // ---------------- all dues ----------------
 

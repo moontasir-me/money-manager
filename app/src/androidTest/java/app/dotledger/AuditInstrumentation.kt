@@ -171,7 +171,7 @@ class AuditInstrumentation:Instrumentation() {
     private suspend fun statementButtons() {
         if(android.os.Build.VERSION.SDK_INT<35)return
         val main=targetContext.container
-        main.ledger.eraseAll();main.prefs.rebuiltFor=8
+        main.ledger.eraseAll();main.prefs.rebuiltFor=app.dotledger.ui.MainVm.DATA_VERSION
         shell("appops set --uid ${targetContext.packageName} POST_NOTIFICATION ignore")
         // CI emulators may start with the screen off or locked; UI checks need it awake.
         shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard");shell("svc power stayon true")
@@ -356,6 +356,12 @@ class AuditInstrumentation:Instrumentation() {
             manager.cancelAll()
             val again=ledger.syncRecent(inbox,announce=true)
             verify(again.caught==0&&again.unread==0,"known messages are not announced twice")
+            dao.insertTxn(TxnEntity(account="BKASH",direction="OUT",amount=100000,category=Categories.DPS,counterparty="DPS Payment · IDLC Finance PLC",
+                body="DPS Payment · IDLC Finance PLC",timestamp=now-21*day,source="STATEMENT",dedupeKey="statement-dps"))
+            dao.updateDue(after.copy(everyDays=0,nextDue=after.nextDue+24))
+            ledger.rebuild()
+            val healed=dao.activeDues().single()
+            verify(healed.everyDays==7&&healed.nextDue==after.nextDue,"statement DPS rows join the weekly plan and a stale monthly date is replaced")
         }
         targetContext.deleteDatabase(name)
     }
