@@ -161,14 +161,23 @@ class AuditInstrumentation:Instrumentation() {
         }
         return uiAutomation.rootInActiveWindow?.let(::find)==true
     }
-    /** Scrolls the first scrollable container (the open sheet) one page down. */
-    private fun scrollForward() {
+    /** Scrolls the first scrollable container (the open sheet) by one page. False when it is already at that end. */
+    private fun scrollPage(forward:Boolean):Boolean {
         fun find(node:android.view.accessibility.AccessibilityNodeInfo):android.view.accessibility.AccessibilityNodeInfo? {
             if(node.isScrollable)return node
             for(i in 0 until node.childCount)node.getChild(i)?.let{find(it)?.let{return it}}
             return null
         }
-        uiAutomation.rootInActiveWindow?.let(::find)?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        val action=if(forward)android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        return uiAutomation.rootInActiveWindow?.let(::find)?.performAction(action)==true
+    }
+    /** Looks for a button up and down the open sheet and taps it until [done]; a tap can miss while the sheet still moves. */
+    private suspend fun scrollToAndClick(message:String,description:String,done:()->Boolean) {
+        var forward=true
+        awaitUi(message) {
+            if(!done()&&!clickNode(description=description)&&!scrollPage(forward))forward=!forward
+            delay(300);done()
+        }
     }
     private fun clickNode(text:String?=null,description:String?=null):Boolean {
         val root=uiAutomation.rootInActiveWindow?:return false
@@ -213,8 +222,9 @@ class AuditInstrumentation:Instrumentation() {
         verify(recharge.time==java.time.LocalTime.of(22,4,5)&&!recharge.desc.contains("10:55:57"),"bKash time comes only from Date & Time, not a neighboring row")
         verify(statement.rows.single{it.trxId=="BKLOAN03"}.fee==690L,"bKash loan fee is not mistaken for its principal")
         verify(result.recon.added==5 && result.recon.missing.size==1,"clear rows are added on upload; the look-alike row waits: ${result.recon}")
-        awaitUi("per-row add button unavailable") { clickNode(description="Add 100.00 on 2026-11-01") || run { scrollForward(); false } }
-        awaitUi("per-row add did not update review") { (model.stmt as? app.dotledger.ui.MainVm.Stmt.Result)?.recon?.let{it.added==6&&it.missing.isEmpty()}==true&&!model.statementBusy }
+        scrollToAndClick("per-row add did not update review","Add 100.00 on 2026-11-01") {
+            (model.stmt as? app.dotledger.ui.MainVm.Stmt.Result)?.recon?.let{it.added==6&&it.missing.isEmpty()}==true&&!model.statementBusy
+        }
         verify(main.dao.allTxns().count{it.account=="BKASH"}==7,"per-row add inserts the reviewed row alongside the five automatic ones")
         val final=main.dao.txnByTrxId("BKASH","BKFINAL06")!!
         verify(final.body!!.contains("Final description text retained for expense details")&&final.body.length>80,"imported expense retains the full statement description")
@@ -565,7 +575,7 @@ class AuditInstrumentation:Instrumentation() {
             val loanId=dao.insertDue(DueEntity(kind=DueKind.LOAN,title="City Bank loan",amount=17250,
                 firstDue=today,nextDue=today,principal=50000,createdAt=now-100000,dedupeKey="cancel-loan"))
             val otherId=dao.insertDue(DueEntity(kind=DueKind.LOAN,title="Other loan",amount=103540,
-                firstDue=today,nextDue=today,principal=400000,createdAt=now-90000,dedupeKey="keep-loan"))
+                firstDue=today,nextDue=today,principal=300000,createdAt=now-90000,dedupeKey="keep-loan"))
             fun visible(id:Long)=manager.activeNotifications.any{it.id==(10000+id).toInt()}
             dues.sendDueReminders()
             awaitUi("loan notifications did not post"){visible(loanId)&&visible(otherId)}
