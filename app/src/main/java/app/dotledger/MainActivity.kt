@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import app.dotledger.ui.Caption
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -28,17 +29,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -57,7 +60,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -66,7 +73,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.dotledger.data.DueEntity
 import app.dotledger.data.TxnEntity
 import app.dotledger.model.Account
-import app.dotledger.ui.AddSheet
+import app.dotledger.ui.AddScreen
+import app.dotledger.ui.BlinkClock
 import app.dotledger.ui.DotIcon
 import app.dotledger.ui.DotIcons
 import app.dotledger.ui.DueSheet
@@ -75,6 +83,7 @@ import app.dotledger.ui.LogScreen
 import app.dotledger.ui.MainVm
 import app.dotledger.ui.MonthDetailScreen
 import java.time.YearMonth
+import kotlin.math.abs
 import app.dotledger.ui.SetupScreen
 import app.dotledger.ui.StatementSheet
 import app.dotledger.ui.StatsScreen
@@ -110,6 +119,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
             LedgerTheme(dark) {
+                BlinkClock {
                 AppRoot(
                     requestedTab = requestedTab.value,
                     onTabHandled = { requestedTab.value = null },
@@ -117,6 +127,7 @@ class MainActivity : ComponentActivity() {
                     onMonthHandled = { requestedMonth.value = null },
                     onAppInfo = ::openAppInfo,
                 )
+                }
             }
         }
     }
@@ -161,7 +172,8 @@ private fun AppRoot(
     var logFilter by remember { mutableStateOf<Account?>(null) }
     val scope=rememberCoroutineScope()
     var openTxn by remember { mutableStateOf<TxnEntity?>(null) }
-    var adding by remember { mutableStateOf(false) }
+    // Where the Add screen grows from; null while it is closed.
+    var addFrom by remember { mutableStateOf<Offset?>(null) }
     var dueEditor by remember { mutableStateOf<DueEditor?>(null) }
     var detailMonth by remember { mutableStateOf<YearMonth?>(null) }
     LaunchedEffect(requestedMonth) {
@@ -226,7 +238,7 @@ private fun AppRoot(
     }
 
     // --- layout ---
-    Box(Modifier.fillMaxSize().background(N.c.bg)) {
+    Box(Modifier.fillMaxSize().background(N.c.bg).then(if (addFrom != null) Modifier.clearAndSetSemantics {} else Modifier)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             LedgerTopBar(vm)
             Crossfade(targetState=tab,modifier=Modifier.weight(1f),animationSpec=tween(180),label="screen") { currentTab ->
@@ -269,7 +281,7 @@ private fun AppRoot(
         Dock(
             tab = tab,
             onTab = { tab = it },
-            onAdd = if (tab <= 1) ({ adding = true }) else null,
+            onAdd = { addFrom = it },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
@@ -279,7 +291,7 @@ private fun AppRoot(
 
     // --- sheets ---
     openTxn?.let { TxnSheet(vm, it) { openTxn = null } }
-    if (adding) AddSheet(vm) { adding = false }
+    addFrom?.let { from -> AddScreen(vm, from) { addFrom = null } }
     dueEditor?.let { DueSheet(vm, it.due) { dueEditor = null } }
     if (vm.stmt != null) StatementSheet(vm)
     vm.actionError?.let { message -> androidx.compose.material3.AlertDialog(onDismissRequest={vm.clearError()},
@@ -287,30 +299,36 @@ private fun AppRoot(
         confirmButton={androidx.compose.material3.TextButton(onClick={vm.clearError()}){androidx.compose.material3.Text("OK")}}) }
 }
 
-/** Labeled navigation with a restrained floating surface and full touch targets. */
+private val TAB_NAMES = listOf("Home", "Activity", "Insights", "Settings")
+private val SLOT = 62.dp
+
+/** Two tabs on each side of the Add button. The highlight slides and stretches to the chosen tab. */
 @Composable
-private fun Dock(tab: Int, onTab: (Int) -> Unit, onAdd: (() -> Unit)?, modifier: Modifier = Modifier) {
+private fun Dock(tab: Int, onTab: (Int) -> Unit, onAdd: (Offset) -> Unit, modifier: Modifier = Modifier) {
     val c = N.c
-    Row(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.weight(1f).height(72.dp).shadow(3.dp, CircleShape).clip(CircleShape).background(c.surface).padding(6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            TABS.forEachIndexed { i, icon ->
-                val active = i == tab
-                val tabBg by animateColorAsState(if(active)c.text else Color.Transparent,tween(180),label="tab background")
-                val tabFg by animateColorAsState(if(active)c.bg else c.dim,tween(180),label="tab foreground")
-                Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
-                    .background(tabBg)
-                    .selectable(active, role = Role.Tab, onClick = { onTab(i) }),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    DotIcon(icon, 18.dp, tabFg)
-                    Spacer(Modifier.height(5.dp))
-                    Caption(listOf("Home", "Activity", "Insights", "Settings")[i], color = tabFg, size = 10.sp)
+    var add by remember { mutableStateOf(Offset.Zero) }
+    val slot by animateFloatAsState(if (tab < 2) tab.toFloat() else tab + 1f, spring(.72f, 380f), label = "tab highlight")
+    val target = if (tab < 2) tab else tab + 1
+    Box(modifier.navigationBarsPadding().padding(bottom = 14.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(c.surface).padding(6.dp)) {
+        Box(Modifier.size(SLOT, 56.dp).graphicsLayer {
+            translationX = slot * SLOT.toPx()
+            val stretch = abs(target - slot).coerceAtMost(1f)
+            scaleX = 1 + stretch * .3f
+            scaleY = 1 - stretch * .24f
+        }.clip(CircleShape).background(c.text))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            for (place in 0..4) {
+                if (place == 2) Box(Modifier.width(SLOT), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(56.dp).onGloballyPositioned { add = it.boundsInRoot().center }.clip(CircleShape).background(app.dotledger.ui.theme.NothingRed)
+                        .semantics { contentDescription = "Add a transaction" }.clickable(role = Role.Button) { onAdd(add) },
+                        contentAlignment = Alignment.Center) { DotIcon(DotIcons.PLUS, 22.dp, Color.White) }
+                } else {
+                    val i = if (place < 2) place else place - 1
+                    val color by animateColorAsState(if (i == tab) c.bg else c.dim, tween(180), label = "tab icon")
+                    Box(Modifier.size(SLOT, 56.dp).clip(CircleShape).semantics { contentDescription = TAB_NAMES[i] }
+                        .selectable(i == tab, role = Role.Tab) { onTab(i) }, contentAlignment = Alignment.Center) { DotIcon(TABS[i], 19.dp, color) }
                 }
             }
         }
-        if (onAdd != null) Box(Modifier.size(56.dp).clip(CircleShape).background(app.dotledger.ui.theme.NothingRed)
-            .semantics { contentDescription = "Add a transaction" }.clickable(role = Role.Button, onClick = onAdd),
-            contentAlignment = Alignment.Center) { DotIcon(DotIcons.PLUS, 22.dp, Color.White) }
     }
 }

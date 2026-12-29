@@ -48,7 +48,6 @@ class MainVm(app: Application) : AndroidViewModel(app) {
     val allBalances = stream(c.dao.observeAllBalances())
     val unmatched = stream(c.dao.observeUnmatched())
     val dues = stream(c.dao.observeActiveDues())
-    val finishedDps = stream(c.dao.observeFinishedDps())
     val statements = stream(c.dao.observeStatements())
 
     init {
@@ -66,6 +65,18 @@ class MainVm(app: Application) : AndroidViewModel(app) {
                 }.onSuccess { prefs.rebuiltFor = DATA_VERSION }
             }
         }
+    }
+
+    // ---------- new SMS signal ----------
+
+    private var newestSeen = -1L
+
+    /** Accounts with an SMS entry since the last call, with its id. Bulk imports are not news. */
+    fun newSmsEntries(txns: List<TxnEntity>): Map<Account, Long> {
+        val newest = txns.maxOfOrNull { it.id } ?: return emptyMap()
+        val fresh = if (newestSeen < 0) emptyList() else txns.filter { it.id > newestSeen && it.source == app.dotledger.data.TxnSource.SMS }
+        newestSeen = maxOf(newestSeen, newest)
+        return if (fresh.size > 3) emptyMap() else fresh.groupBy { it.acc() }.mapValues { (_, rows) -> rows.maxOf { it.id } }
     }
 
     // ---------- low-balance limits ----------

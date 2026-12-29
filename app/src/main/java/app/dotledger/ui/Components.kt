@@ -199,28 +199,6 @@ fun DotBar(
     }
 }
 
-/** Glyph-matrix style column chart: one column of dots per day. */
-@Composable
-fun DotChart(values: LongArray, highlight: Int, modifier: Modifier = Modifier, rows: Int = 10) {
-    val on = N.c.red
-    val red = N.c.text
-    val off = N.c.faint
-    Canvas(modifier.fillMaxWidth().height(110.dp).semantics { contentDescription="Daily spending. "+values.mapIndexed { i,v->if(v>0) "Day ${i+1}: ${Fmt.money(v)}" else null }.filterNotNull().joinToString(". ") }) {
-        if (values.isEmpty()) return@Canvas
-        val step = size.width / values.size
-        val rowStep = size.height / rows
-        val r = minOf(step, rowStep) * 0.36f
-        val max = values.maxOrNull()?.takeIf { it > 0 } ?: 1L
-        for (i in values.indices) {
-            val lit = if (values[i] > 0) maxOf(1, ((values[i].toDouble() / max) * rows).roundToInt()) else 0
-            for (j in 0 until rows) {
-                val color = if (j < lit) (if (i == highlight) red else on) else off
-                drawCircle(color, r, Offset(step * i + step / 2, size.height - rowStep * j - rowStep / 2))
-            }
-        }
-    }
-}
-
 @Composable
 fun Header(title: String, right: String? = null) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -332,60 +310,6 @@ fun SectionTitle(text: String, action: String? = null, onAction: (() -> Unit)? =
         Spacer(Modifier.weight(1f))
         if (action != null && onAction != null) Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onAction).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
             Caption(action, color = N.c.text, size = 13.sp)
-        }
-    }
-}
-
-/**
- * Glyph-style dot ring used as a decoration on the hero widget. A few dots are lit red; the
- * share that is lit follows [fraction] (spent ÷ income) so it also carries information.
- */
-@Composable
-fun DotRing(fraction: Float, modifier: Modifier = Modifier, rings: Int = 5) {
-    val c = N.c
-    val lit = c.red
-    val dim = c.onInk.copy(alpha = 0.22f)
-    val f = fraction.coerceIn(0f, 1f)
-    Canvas(modifier) {
-        val cx = size.width / 2
-        val cy = size.height / 2
-        val maxR = minOf(cx, cy)
-        // rings start one step out, leaving an empty centre for the % label
-        val step = maxR / (rings + 1.5f)
-        val dotR = step * 0.15f
-        for (ring in 1..rings) {
-            val r = step * (ring + 1)
-            val n = (2 * Math.PI * r / (step * 0.62f)).toInt().coerceAtLeast(6)
-            for (i in 0 until n) {
-                val a = -Math.PI / 2 + 2 * Math.PI * i / n
-                // Only the outer ring carries meaning: a red arc for spent ÷ income.
-                val red = ring == rings && i < (f * n).toInt()
-                drawCircle(
-                    if (red) lit else dim, if (red) dotR * 1.25f else dotR,
-                    Offset(cx + (r * Math.cos(a)).toFloat(), cy + (r * Math.sin(a)).toFloat()),
-                )
-            }
-        }
-    }
-}
-
-/** Single Glyph-style ring of dots on a light surface: the red arc is [fraction] (spent ÷ income). */
-@Composable
-fun SpendRing(fraction: Float, modifier: Modifier = Modifier, dots: Int = 44) {
-    val lit = N.c.red
-    val off = N.c.line
-    val f = fraction.coerceIn(0f, 1f)
-    Canvas(modifier) {
-        val r = minOf(size.width, size.height) / 2f * 0.9f
-        val dot = r * 0.055f
-        val on = (f * dots).roundToInt()
-        for (i in 0 until dots) {
-            val a = -Math.PI / 2 + 2 * Math.PI * i / dots
-            drawCircle(
-                if (i < on) lit else off,
-                if (i < on) dot * 1.25f else dot,
-                Offset(center.x + (r * Math.cos(a)).toFloat(), center.y + (r * Math.sin(a)).toFloat()),
-            )
         }
     }
 }

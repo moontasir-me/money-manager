@@ -90,6 +90,14 @@ fun summarize(list: List<TxnEntity>): Summary {
     return Summary(rows.filter { !it.isOut() }.sumOf { it.amount }, rows.filter { it.isOut() }.sumOf { it.total() })
 }
 
+/** Spending per day of [month], counted the same way as [summarize]. */
+fun dailySpend(list: List<TxnEntity>, month: YearMonth): LongArray {
+    val days = LongArray(month.lengthOfMonth())
+    app.dotledger.data.Accounting.projected(list.filter { it.month() == month }).filter { it.isOut() }
+        .forEach { days[Fmt.date(it.timestamp).dayOfMonth - 1] += it.total() }
+    return days
+}
+
 data class AccBal(val amount: Long?, val updated: Long?, val estimated: Boolean = false)
 fun accountBalances(txns: List<TxnEntity>, latest: List<BalanceEntity>): Map<Account, AccBal> =
     (Account.smsAccounts + Account.CASH).filter { it != Account.CASH || txns.any { t -> t.account == "CASH" } || latest.any { b -> b.account == "CASH" } }
@@ -98,12 +106,9 @@ fun accountBalances(txns: List<TxnEntity>, latest: List<BalanceEntity>): Map<Acc
 /** Per-call phone charges: kept for the phone balance, hidden from the main lists. */
 fun TxnEntity.isMicro(): Boolean = acc() == Account.PHONE && category == Categories.CALL
 
-/** A DPS that matured; its [DueEntity.principal] is the amount paid out. */
-fun DueEntity.isFinished(): Boolean = kind == DueKind.DPS && !active && principal != null
-
 /** "WEEKLY · 1,000 · SAVED 26,000" for DPS, "500.00 LEFT" for loans, the amount otherwise. */
 fun DueEntity.subtitle(): String = when (kind) {
-    DueKind.DPS -> if (isFinished()) "SAVED ${Fmt.whole(paid)} · RECEIVED ${Fmt.whole(principal ?: 0)}" else listOf(
+    DueKind.DPS -> listOf(
         if (everyDays == 7) "WEEKLY" else if (everyDays > 0) "EVERY $everyDays DAYS" else "MONTHLY",
         Fmt.whole(amount),
         "SAVED ${Fmt.whole(paid)}",

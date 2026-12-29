@@ -1,59 +1,44 @@
 package app.dotledger.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.platform.LocalDensity
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dotledger.data.DueEntity
+import app.dotledger.data.DueKind
 import app.dotledger.data.TxnEntity
 import app.dotledger.model.Account
 import app.dotledger.ui.theme.N
+import app.dotledger.ui.theme.Palette
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.format.TextStyle
 import java.util.Locale
-import kotlin.math.absoluteValue
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
-private val WIDGET_SHAPE = RoundedCornerShape(32.dp)
+private const val CARD = 318f
+/** Two years of weekly payments; older ones are left out of the drawing only. */
+private const val MAX_PAYMENTS = 104
 
 private fun String.sentence() = lowercase().replaceFirstChar { it.uppercase() }
 
@@ -70,22 +55,35 @@ fun HomeScreen(
 ) {
     val unread by vm.unmatched.collectAsStateWithLifecycle()
     val dues by vm.dues.collectAsStateWithLifecycle()
-    val finished by vm.finishedDps.collectAsStateWithLifecycle()
     val limits by vm.lowLimits.collectAsStateWithLifecycle()
     val txns by vm.txns.collectAsStateWithLifecycle()
     val latest by vm.balances.collectAsStateWithLifecycle()
     val month = YearMonth.now()
     val summary = remember(txns) { summarize(txns.filter { it.month() == month }) }
     val accounts = remember(txns, latest) { accountBalances(txns, latest) }
-    val moneyAccounts = accounts.filterKeys { it != Account.PHONE }
-    val knownAccounts = moneyAccounts.values.count { it.amount != null }
-    val total = moneyAccounts.values.mapNotNull { it.amount }.takeIf { it.isNotEmpty() }?.sum()
-    val phoneUsed = remember(txns) { txns.filter { it.acc() == Account.PHONE && it.isOut() && it.month() == month }.sumOf { it.amount } }
     val recent = remember(txns) { txns.filter { !it.isMicro() }.take(6) }
-    val today = LocalDate.now().toEpochDay()
+    val date = LocalDate.now()
+    val today = date.toEpochDay()
     val nextDue = dues.minByOrNull { it.nextDue }
-    val anyHot = dues.any { it.nextDue - today <= 3 }
+    val history by vm.allBalances.collectAsStateWithLifecycle()
+    val daily = remember(txns, month) { dailySpend(txns, month) }
+    val scope = rememberCoroutineScope()
+    val hero = rememberHero()
+    var picked by remember(month) { mutableStateOf<Int?>(null) }
+    var selected by remember { mutableStateOf<Account?>(null) }
+    val faces = remember(accounts, limits, summary, daily, dues, date, picked, selected, vm.phoneMsg) {
+        listOf(
+            balanceFace(accounts, selected),
+            monthFace(month, summary),
+            daysFace(month, daily, date.dayOfMonth - 1, picked),
+            dueFace(dues, today),
+            phoneFace(accounts[Account.PHONE], limits[Account.PHONE] ?: 0L, vm.phoneMsg),
+        )
+    }
+    val signals = remember { arrayOf(emptyMap<Account, Long>()) }
+    val signal = remember(txns) { (signals[0] + vm.newSmsEntries(txns)).also { signals[0] = it } }
 
+    PowerOn {
     LazyColumn(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -108,295 +106,101 @@ fun HomeScreen(
             }
         }
 
-        // ---------- widget stack ----------
         item {
-            val pager = rememberPagerState { 4 }
-            val scope = rememberCoroutineScope()
-            val widgetHeight = (212 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                HorizontalPager(pager, Modifier.fillMaxWidth().height(widgetHeight), pageSpacing = 12.dp) { page ->
-                    Box(Modifier.fillMaxSize().stackEffect(pager, page).semantics { contentDescription=listOf("Balance","Month","Due","Phone")[page]+" card, ${page+1} of 4" }) {
-                        when (page) {
-                            0 -> BalanceWidget(total, summary, knownAccounts, moneyAccounts.size)
-                            1 -> MonthWidget(month, summary) { onOpenMonth(month) }
-                            2 -> DueWidget(nextDue, today) { onOpenDue(nextDue) }
-                            else -> PhoneWidget(accounts[Account.PHONE], phoneUsed, vm.phoneMsg, onCheckPhone)
-                        }
-                    }
+            Hero(hero, faces, alert = nextDue != null && nextDue.nextDue - today <= HOT_DAYS) { page, at ->
+                when (page) {
+                    HeroPage.MONTH -> onOpenMonth(month)
+                    HeroPage.DAYS -> picked = dayAt(month, at.x, at.y)?.takeIf { it != picked && it < date.dayOfMonth }
+                    HeroPage.DUE -> if (nextDue != null) onOpenDue(nextDue)
+                    HeroPage.PHONE -> onCheckPhone()
                 }
-                PagerIndicator(pager.currentPage) { scope.launch { pager.animateScrollToPage(it) } }
             }
         }
-
-        if (anyHot && nextDue != null) item {
-            NCard(Modifier.fillMaxWidth(), onClick = { onOpenDue(nextDue) }, padding = 0.dp) {
-                DueRow(nextDue, today) { onOpenDue(nextDue) }
-            }
-        }
-
-        // ---------- account tiles ----------
         item {
-            val tiles = accounts.entries.toList()
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                tiles.chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        pair.forEach { (acc, bal) ->
-                            AccountTile(
-                                acc, bal, Modifier.weight(1f),
-                                low = bal.amount != null && (limits[acc] ?: 0L)>0 && bal.amount < (limits[acc] ?: 0L),
-                            ) { if (acc == Account.PHONE) onCheckPhone() else onOpenAccount(acc) }
-                        }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
+            AccountGrid(accounts, limits, txns, history, signal, onEntries = onOpenAccount, onCheckPhone = onCheckPhone, onSelect = { a ->
+                selected = a?.takeIf { it != Account.PHONE }
+                if (a != null) scope.launch { hero.go(if (a == Account.PHONE) HeroPage.PHONE else HeroPage.BALANCE) }
+            })
         }
 
-        // ---------- upcoming ----------
-        if(dues.isNotEmpty()) item { SectionTitle("Due", "Add") { onOpenDue(null) } }
-        if(dues.isNotEmpty()) item {
-            run {
-                NCard(Modifier.fillMaxWidth(), padding = 0.dp) {
-                    val shown = dues.take(5)
-                    shown.forEachIndexed { i, d ->
-                        DueRow(d, today) { onOpenDue(d) }
-                        if (i < shown.lastIndex) Hairline()
-                    }
-                }
-            }
-        }
+        // Only what is still running; a loan or DPS leaves the list when it is completed.
+        if (dues.isNotEmpty()) item { SectionTitle("Due", "Add") { onOpenDue(null) } }
+        items(dues, key = { "due${it.id}" }) { d -> DueCard(d, today, Modifier.animateItem()) { onOpenDue(d) } }
 
-        if (finished.isNotEmpty()) item { SectionTitle("Finished DPS", null) {} }
-        if (finished.isNotEmpty()) item {
-            NCard(Modifier.fillMaxWidth(), padding = 0.dp) {
-                val shown = finished.take(3)
-                shown.forEachIndexed { i, d ->
-                    DueRow(d, today) { onOpenDue(d) }
-                    if (i < shown.lastIndex) Hairline()
-                }
-            }
-        }
-
-        // ---------- recent ----------
         item { SectionTitle("Recent", if (txns.isNotEmpty()) "See all" else null, onViewAll) }
-        item {
-            if (txns.isEmpty()) {
-                Empty("No entries")
-            } else {
-                NCard(Modifier.fillMaxWidth(), padding = 0.dp) {
-                    recent.forEachIndexed { i, t ->
-                        TxnRow(t, { onOpenTxn(t) }, showDate = true)
-                        if (i < recent.lastIndex) Hairline()
-                    }
-                }
-            }
-        }
+        if (txns.isEmpty()) item { Empty("No entries") }
+        items(recent, key = { "txn${it.id}" }) { t -> RecentRow(t, Modifier.animateItem()) { onOpenTxn(t) } }
+    }
     }
 }
 
-/** Neighbouring widgets shrink, fade and tilt slightly, so the stack reads as physical cards. */
-private fun Modifier.stackEffect(pager: PagerState, page: Int): Modifier = graphicsLayer {
-    val offset = (pager.currentPage - page) + pager.currentPageOffsetFraction
-    val f = offset.absoluteValue.coerceIn(0f, 1f)
-    val scale = lerp(1f, 0.86f, f)
-    scaleX = scale
-    scaleY = scale
-    alpha = lerp(1f, 0.45f, f)
-    rotationZ = -offset.coerceIn(-1f, 1f) * 4f
+/** Installments as dots: paid ones are filled and the next one is a ring. */
+private fun paymentDots(d: DueEntity, c: Palette, today: Long): Pair<List<Dot>, Float> {
+    val paid = if (d.amount > 0) (d.paid.toDouble() / d.amount).roundToInt() else 0
+    // A loan's remaining installments are known; a DPS SMS doesn't say how many are left.
+    val left = if (d.kind == DueKind.LOAN && d.principal != null && d.amount > 0)
+        ceil((d.principal - d.paid).toDouble() / d.amount - .02).toInt().coerceAtLeast(1) else 1
+    val n = (paid + left).coerceAtMost(MAX_PAYMENTS)
+    val pitch = if (n <= 9) 34f else if (n <= 26) 24.4f else 12.2f
+    val row = (CARD / pitch).toInt()
+    val rows = (n + row - 1) / row
+    val height = maxOf(36f, rows * pitch)
+    val top = (height - rows * pitch) / 2
+    val next = minOf(paid, n - 1)
+    return List(n) { i ->
+        Dot(i % row * pitch + pitch / 2, top + i / row * pitch + pitch / 2, pitch * if (i <= next) .33f else .13f,
+            if (i <= next) c.red else c.faint, ring = i == next, blink = i == next && d.nextDue - today <= HOT_DAYS)
+    } to height
 }
 
+/** Tapping turns a loan's or DPS's payments into the days left; the date opens the details. */
 @Composable
-private fun PagerIndicator(current: Int, onSelect: (Int) -> Unit) {
-    Row(horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
-        listOf("Balance","Month","Due","Phone").forEachIndexed { i,label ->
-            val active=i==current
-            val width by animateDpAsState(if(active)16.dp else 5.dp,label="page marker")
-            Box(Modifier.size(44.dp).clip(CircleShape)
-                .semantics {contentDescription="$label card"}
-                .selectable(active,role=Role.Tab,onClick={onSelect(i)}),contentAlignment=Alignment.Center) {
-                Box(Modifier.width(width).height(5.dp).clip(CircleShape).background(if(active)N.c.text else N.c.line))
-            }
-        }
-    }
-}
-
-// ---------------- widgets ----------------
-
-@Composable
-private fun Widget(bg: Color, onClick: (() -> Unit)? = null, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
-    Box(
-        Modifier.fillMaxSize().clip(WIDGET_SHAPE).background(bg)
-            .then(if (onClick != null) Modifier.tap(onClick) else Modifier)
-            .padding(24.dp),
-        content = content,
-    )
-}
-
-@Composable
-private fun BalanceWidget(total: Long?, summary: Summary, known: Int, count: Int) {
-    val c=N.c
-    val fraction by androidx.compose.animation.core.animateFloatAsState(
-        if(summary.income>0)summary.spent.toFloat()/summary.income else 0f,
-        androidx.compose.animation.core.tween(450),label="balance ring")
-    Widget(c.ink) {
-        DotRing(fraction,Modifier.align(Alignment.CenterEnd).size(84.dp).graphicsLayer{alpha=.6f},rings=3)
-        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.SpaceBetween) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Caption("Balance"+(if(known<count) " · $known/$count" else ""),color=c.inkDim,size=13.sp)
-                Spacer(Modifier.weight(1f))
-                Text("৳",color=app.dotledger.ui.theme.NothingRed,fontSize=23.sp)
-            }
-            Column {
-                MoneyAmount(total,Modifier.fillMaxWidth(),size=43.sp,color=c.onInk,symbol=false)
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    DotIcon(DotIcons.IN,11.dp,c.inkDim)
-                    Spacer(Modifier.width(7.dp));Text(Fmt.whole(summary.income),color=c.onInk,fontSize=13.sp,style=Tabular)
-                    Spacer(Modifier.width(22.dp));DotIcon(DotIcons.OUT,11.dp,c.red)
-                    Spacer(Modifier.width(7.dp));Text(Fmt.whole(summary.spent),color=c.red,fontSize=13.sp,style=Tabular)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MonthWidget(month: YearMonth, summary: Summary, onOpen: () -> Unit) {
+private fun DueCard(d: DueEntity, today: Long, modifier: Modifier, onDetails: () -> Unit) {
     val c = N.c
-    val f = if (summary.income > 0) summary.spent.toFloat() / summary.income else 0f
-    Widget(c.surface, onClick = onOpen) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Body(month.month.getDisplayName(TextStyle.FULL, Locale.US),size=17.sp,weight=FontWeight.Medium)
-                Spacer(Modifier.weight(1f))
-                DotIcon(DotIcons.ARROW, 16.dp, c.dim)
+    val days = d.nextDue - today
+    val own = d.kind == DueKind.CUSTOM
+    var counting by rememberSaveable(d.id) { mutableStateOf(false) }
+    val (payments, height) = remember(d, c, today) { paymentDots(d, c, today) }
+    val text = when { days < 0 -> "${-days} LATE"; days == 0L -> "TODAY"; days == 1L -> "1 DAY"; else -> "$days DAYS" }
+    val dots = remember(payments, counting, text, c) { if (counting) digits(text, 4.8f, 0f, (height - 33.6f) / 2, c.red) else payments }
+    NCard(modifier.fillMaxWidth(), onClick = { if (own) onDetails() else counting = !counting }, padding = 0.dp) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Body(d.title, maxLines = 1)
+                Caption(d.subtitle().sentence(), size = 12.sp)
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
-                    SpendRing(f, Modifier.fillMaxSize())
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (summary.income > 0) "${(f * 100).toInt().coerceAtMost(999)}%" else "—", color = c.text, fontSize = 24.sp, style = Tabular)
-                        Caption("of income", size = 10.sp)
-                    }
-                }
-                Spacer(Modifier.width(22.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column { Caption("Money in", size = 11.sp); MoneyAmount(summary.income, size = 20.sp) }
-                    Column { Caption("Money out", size = 11.sp); MoneyAmount(summary.spent, size = 20.sp, color=c.red) }
-                }
+            Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).semantics(mergeDescendants = true) { contentDescription = "${d.title} details, ${Fmt.dueIn(d.nextDue).lowercase()}" }
+                .clickable(role = Role.Button, onClick = onDetails).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                DotText(LocalDate.ofEpochDay(d.nextDue).let { "%02d %s".format(Locale.US, it.dayOfMonth, it.month.name.take(3)) }, pitch = 2.7.dp,
+                    color = if (days <= HOT_DAYS) c.red else c.text)
             }
-            Caption(Fmt.monthLabel(month), size = 11.sp)
         }
+        if (own) Spacer(Modifier.height(8.dp))
+        else MorphDots(dots, CARD, Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 18.dp).fillMaxWidth().aspectRatio(CARD / height),
+            description = if (counting) text.lowercase() else "${Fmt.whole(d.paid)} paid")
     }
 }
 
+/** The dot grows with the amount: filled red for money out, a ring for money in. */
 @Composable
-private fun DueWidget(due: DueEntity?, today: Long, onClick: () -> Unit) {
+private fun RecentRow(t: TxnEntity, modifier: Modifier, onClick: () -> Unit) {
     val c = N.c
-    if (due == null) {
-        Widget(c.surface) {
-            Caption("Next due", Modifier.align(Alignment.TopStart), size = 14.sp)
-            Caption("Nothing due", Modifier.align(Alignment.Center), color = c.text, size = 16.sp)
-        }
-        return
-    }
-    val days = due.nextDue - today
-    val hot = days <= 3
-    val urgent=days<=0
-    val fg=if(urgent)Color.White else if(hot)Color(0xFF201A10) else c.text
-    val dim=fg.copy(alpha=.7f)
-    Widget(if(urgent)app.dotledger.ui.theme.NothingRed else if(hot)Color(0xFFE9B54A) else c.surface,onClick=onClick) {
-        Row(Modifier.align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically) {
-            DotIcon(dueIcon(due.kind), 16.dp, fg)
-            Spacer(Modifier.width(10.dp))
-            Caption(due.title, color = fg, size = 15.sp)
-        }
-        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.Bottom) {
-            DotText(if (days < 0) "${-days}" else "$days", pitch = 9.dp, color = fg)
-            Spacer(Modifier.width(12.dp))
-            Caption(
-                when {
-                    days < 0 -> "days late"
-                    days == 0L -> "due today"
-                    days == 1L -> "day left"
-                    else -> "days left"
-                },
-                Modifier.padding(bottom = 6.dp), color = dim, size = 15.sp,
-            )
-        }
-        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
-            Text("৳" + Fmt.money(due.amount), color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium, style = Tabular)
-            Spacer(Modifier.weight(1f))
-            Caption(Fmt.epochDay(due.nextDue), color = dim, size = 14.sp)
-        }
-    }
-}
-
-@Composable
-private fun PhoneWidget(bal: AccBal?, used: Long, status: String?, onCheck: () -> Unit) {
-    val c = N.c
-    Widget(c.surface, onClick = onCheck) {
-        Row(Modifier.align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically) {
-            DotIcon(DotIcons.PHONE, 16.dp, c.text)
-            Spacer(Modifier.width(10.dp))
-            Caption("Phone balance", color = c.text, size = 15.sp)
-        }
-        Caption(status?.sentence() ?: if (bal?.estimated == true) "Estimated · tap to check" else "Tap to check", Modifier.align(Alignment.TopEnd), size = 12.sp)
-        AmountDots(bal?.amount, pitch = 7.dp, modifier = Modifier.align(Alignment.CenterStart), prefix = "")
-        Caption("Used ৳${Fmt.whole(used)} this month", Modifier.align(Alignment.BottomStart), size = 14.sp)
-    }
-}
-
-// ---------------- tiles & rows ----------------
-
-@Composable
-private fun AccountTile(acc: Account, bal: AccBal, modifier: Modifier, low: Boolean, onClick: () -> Unit) {
-    val c=N.c
-    val foreground=if(low)Color.White else c.text
-    val secondary=if(low)Color.White.copy(alpha=.75f) else c.dim
-    Column(modifier.clip(RoundedCornerShape(28.dp))
-        .background(if(low)app.dotledger.ui.theme.NothingRed else c.surface)
-        .clickable(onClick=onClick).heightIn(min=166.dp).padding(17.dp),verticalArrangement=Arrangement.SpaceBetween) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Body(acc.label,Modifier.weight(1f),color=foreground,size=16.sp,weight=FontWeight.Medium)
-            BrandMark(acc,Modifier.size(42.dp),color=if(low)Color.White.copy(alpha=.85f) else c.dim)
-        }
-        Spacer(Modifier.height(22.dp))
-        Column {
-            Caption(if(low) "Low balance" else if(bal.amount==null) "No balance" else
-                (if(bal.estimated) "~ " else "")+Fmt.ago(bal.updated).lowercase(),color=secondary,size=10.sp)
-            Spacer(Modifier.height(9.dp))
-            MoneyAmount(bal.amount,Modifier.fillMaxWidth(),size=25.sp,color=foreground,symbol=false)
-        }
-    }
-}
-
-@Composable
-private fun DueRow(d: DueEntity, today: Long, onClick: () -> Unit) {
-    val c = N.c
-    val done = d.isFinished()
-    val days = if (done) Long.MAX_VALUE else d.nextDue - today
-    val hot = days <= 3
-    Row(Modifier.fillMaxWidth().tap(onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(42.dp).clip(CircleShape).background(if(days<=0)app.dotledger.ui.theme.NothingRed else if(hot)c.warningSoft else c.surface2), contentAlignment = Alignment.Center) {
-            DotIcon(dueIcon(d.kind),16.dp,if(days<=0)Color.White else if(hot)c.warning else c.text)
+    val color = if (!t.counted()) c.dim else if (t.isOut()) c.red else c.text
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(32.dp)) {
+            val r = (3 + sqrt(t.amount / 100f) * .35f).coerceAtMost(14f).dp.toPx()
+            if (t.isOut()) drawCircle(c.red, r) else drawCircle(color, r - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
         }
         Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Body(d.title, maxLines = 1)
-            Caption(d.subtitle().sentence(), size = 12.sp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Body(t.note?.takeIf { it.isNotBlank() } ?: t.counterparty ?: t.category, maxLines = 1)
+            Caption("${t.category} · ${t.acc().label} · ${Fmt.shortDate(t.timestamp)}", size = 12.sp)
         }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            DotText(LocalDate.ofEpochDay(d.nextDue).dayOfMonth.toString().padStart(2, '0'), pitch = 2.6.dp, color = if(days<=0)c.red else if(hot)c.warning else c.text)
-            Caption(
-                when {
-                    days < 0 -> "Late"
-                    days == 0L -> "Today"
-                    done -> LocalDate.ofEpochDay(d.nextDue).month.getDisplayName(TextStyle.SHORT, Locale.US) + " · Done"
-                    else -> LocalDate.ofEpochDay(d.nextDue).month.getDisplayName(TextStyle.SHORT, Locale.US)
-                },
-                color = if(done)c.success else if(days<=0)c.red else if(hot)c.warning else c.dim, size = 11.sp,
-            )
+        Spacer(Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(Fmt.signed(t), fontSize = 15.sp, style = Tabular, color = color, maxLines = 1)
+            if (t.fee > 0) Caption("Fee " + Fmt.money(t.fee), size = 11.sp)
         }
     }
 }

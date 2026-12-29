@@ -219,64 +219,6 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun AddSheet(vm: MainVm, onDismiss: () -> Unit) {
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    var dir by remember { mutableStateOf(Direction.OUT) }
-    var account by remember { mutableStateOf(Account.CASH) }
-    var amount by remember { mutableStateOf("") }
-    var cat by remember { mutableStateOf("Food") }
-    var note by remember { mutableStateOf("") }
-    var custom by remember(dir) { mutableStateOf(vm.prefs.customCats(dir)) }
-    val parsed = Fmt.parseInput(amount)
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = N.c.surface,
-        dragHandle = { DragHandle() }) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().imePadding()) {
-            Caption("New entry")
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Money out", dir == Direction.OUT, { dir = Direction.OUT; cat = "Food" })
-                Pill("Money in", dir == Direction.IN, { dir = Direction.IN; cat = "Received" })
-            }
-            Spacer(Modifier.height(16.dp))
-            NField(amount, { s -> amount = s.filter { it.isDigit() || it == '.' || it == ',' }.take(12) }, "0.00",
-                keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal), mono = true, size = 28.sp)
-            if (amount.isNotBlank() && parsed == null) {
-                Spacer(Modifier.height(8.dp))
-                Caption("Enter a positive amount with up to two decimal places", color = N.c.red, maxLines = 2, size = 12.sp)
-            }
-            Spacer(Modifier.height(18.dp))
-            Caption("Account")
-            Spacer(Modifier.height(10.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(Account.CASH, Account.BKASH, Account.EBL, Account.DBBL).forEach { a ->
-                    Pill(a.label, a == account, { account = a })
-                }
-            }
-            if (account != Account.CASH) {
-                Spacer(Modifier.height(8.dp))
-                Caption("Included in the balance until the next reported snapshot covers it", size = 12.sp)
-            }
-            Spacer(Modifier.height(18.dp))
-            Caption("Category")
-            Spacer(Modifier.height(10.dp))
-            CategoryPicker(dir, cat, custom, { cat = it }) { vm.prefs.addCustomCat(dir, it); custom = vm.prefs.customCats(dir) }
-            Spacer(Modifier.height(18.dp))
-            NField(note, { note = it.take(80) }, "What was it? (optional)")
-            Spacer(Modifier.height(24.dp))
-            NButton("Save", {
-                if (parsed != null) {
-                    scope.launch { if(vm.createEntry(account,dir,parsed,cat,note.trim())) {state.hide();onDismiss()} }
-                }
-            }, Modifier.fillMaxWidth(), enabled = parsed != null)
-            Spacer(Modifier.height(20.dp))
-        }
-    }
-}
-
 /**
  * [due] == null creates the user's own monthly reminder, which can be edited, paid and stopped.
  * Loans and DPS are read-only: they follow their SMS and statements.
@@ -296,7 +238,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = N.c.surface,
         dragHandle = { DragHandle() }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().imePadding()) {
-            Caption(if (due == null) "New monthly reminder" else "${if (due.kind == DueKind.DPS) "DPS" else due.kind.lowercase().replaceFirstChar { it.uppercase() }} · ${if (due.isFinished()) "finished" else Fmt.dueIn(due.nextDue).lowercase()}")
+            Caption(if (due == null) "New monthly reminder" else "${if (due.kind == DueKind.DPS) "DPS" else due.kind.lowercase().replaceFirstChar { it.uppercase() }} · ${Fmt.dueIn(due.nextDue).lowercase()}")
             Spacer(Modifier.height(14.dp))
             if (due != null) {
                 AmountDots(due.amount, pitch = 6.dp, fracColor = N.c.red, prefixColor = N.c.red)
@@ -312,7 +254,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
             if (due != null && due.kind != DueKind.CUSTOM) {
                 if (due.kind == DueKind.LOAN) InfoRow("NEXT DUE", Fmt.epochDay(due.nextDue) + " " + LocalDate.ofEpochDay(due.nextDue).year)
                 Spacer(Modifier.height(8.dp))
-                Caption(if (due.isFinished()) "Closed by the maturity SMS" else "Updates by itself from SMS and statements", size = 12.sp)
+                Caption("Updates by itself from SMS and statements", size = 12.sp)
             } else {
             Caption("Name")
             Spacer(Modifier.height(8.dp))
@@ -389,11 +331,6 @@ private fun DpsPlanView(due: DueEntity) {
     InfoRow("PLAN", if (due.everyDays == 7) "Weekly" else if (weekly) "Every ${due.everyDays} days" else "Monthly")
     InfoRow("SAVED", Fmt.money(due.paid))
     InfoRow("SINCE", Fmt.epochDay(due.firstDue))
-    if (due.isFinished()) {
-        InfoRow("MATURED", Fmt.epochDay(due.nextDue) + " " + LocalDate.ofEpochDay(due.nextDue).year)
-        InfoRow("RECEIVED", Fmt.money(due.principal ?: 0))
-        return
-    }
     Spacer(Modifier.height(12.dp))
     Caption("Next", size = 12.sp)
     Spacer(Modifier.height(8.dp))

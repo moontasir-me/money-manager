@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0
+- Home, Insights and the Add screen are redrawn as dots that move from one shape to the next.
+- The top card has five pages made of the same dots: balance, month, a spending calendar, days until the next payment, and phone balance. Dots move away from the finger.
+- Accounts are circles and squares whose rim fills towards the low-balance limit. Tapping one opens its last 30 days, with buttons for its entries and the phone balance check.
+- Loans and DPS show one dot per payment; tapping turns them into the days left, and the date opens the details. Completed loans and DPS plans no longer appear on Home.
+- Blinks mark a low balance, a payment due within three days and today. An account lights up when its SMS arrives while Ledger is open or in the background.
+- Insights shows spending per day and per category in one card. Drag across it to read a day or a category.
+- The Add button is in the middle of the menu, available on every tab, and grows into the entry screen.
+- Animations are skipped when the phone is set to remove them.
+
 ## 1.21
 - "Tk … will be deducted … as Loan instalment on …" sets the loan's due date. It was recorded as a payment, which lowered the bKash balance and the loan. Other "will be debited/charged" notices no longer count as payments either.
 - An SMS that reaches the phone late is recorded once. The live receiver filed it by sent time and the inbox check by arrival time.

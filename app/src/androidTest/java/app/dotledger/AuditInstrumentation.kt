@@ -203,7 +203,7 @@ class AuditInstrumentation:Instrumentation() {
         awaitUi("Done button unavailable"){clickNode(text="Done")}
         awaitUi("review sheet did not close"){model.stmt==null}
         // Taps can land on the closing sheet, so retry until the tab or month has really changed.
-        awaitUi("Activity navigation unavailable"){clickNode(text="Activity");delay(300);hasUiText("Search notes, categories or references")}
+        awaitUi("Activity navigation unavailable"){clickNode(description="Activity");delay(300);hasUiText("Search notes, categories or references")}
         awaitUi("November activity has not loaded") {
             hasUiText("Nov 2026")||run{clickNode(description="Previous month");delay(400);hasUiText("Nov 2026")}
         }
@@ -375,7 +375,9 @@ class AuditInstrumentation:Instrumentation() {
         AppDatabase.create(targetContext,name).scoped { db ->
             val dao=db.dao();val prefs=Prefs(ctx);val gate=Mutations(db);val dues=DuesRepository(ctx,dao,gate)
             val ledger=LedgerRepository(ctx,dao,prefs,dues,gate)
-            val zone=java.time.ZoneId.systemDefault();val day=86400000L;val today=LocalDate.now();val now=System.currentTimeMillis()
+            val zone=java.time.ZoneId.systemDefault();val day=86400000L;val now=System.currentTimeMillis()
+            // The day of the late messages, so the check also holds shortly after midnight.
+            val today=java.time.Instant.ofEpochMilli(now-6*3600000L).atZone(zone).toLocalDate()
             val opened=today.minusDays(36);val due=today.plusDays(3)
             fun at(d:LocalDate,h:Int)=d.atTime(h,0).atZone(zone).toInstant().toEpochMilli()
             fun dmy(d:LocalDate)=java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy").format(d)
@@ -430,7 +432,7 @@ class AuditInstrumentation:Instrumentation() {
             val old=dao.observeFinishedDps().first().single()
             verify(old.title.contains("1234")&&old.principal==2640050L&&old.paid==2600000L&&old.nextDue==matured.toEpochDay(),"matured DPS is listed as finished with its payout: $old")
             // Everything below arrives live, with no action from the user.
-            ledger.ingest("bKash","Your Digital Loan Repayment of Tk 2,073.50 is successful. Balance Tk 50.00. TrxID LATELOAN1 at ${dmy(today)} 23:59",now+1000,live=true,arrivedAt=now+1000)
+            ledger.ingest("bKash","Your Digital Loan Repayment of Tk 2,073.50 is successful. Balance Tk 50.00. TrxID LATELOAN1 at ${dmy(LocalDate.now())} 23:59",now+1000,live=true,arrivedAt=now+1000)
             verify(dao.openLoans().single().let{it.nextDue==due.plusMonths(1).toEpochDay()&&LoanMath.remaining(it)==600000L-207350L},"repayment SMS alone moves the loan on")
             ledger.ingest("IDLC","Dear Client, maturity amount of BDT 6,100.00 against your IDLC Weekly DPS A/C 000000000000005678 has been sent to your bKash account.",now+2000,live=true,arrivedAt=now+2000)
             verify(dao.activeDues().none{it.kind=="DPS"}&&dao.observeFinishedDps().first().size==2,"maturity SMS alone finishes the running DPS")

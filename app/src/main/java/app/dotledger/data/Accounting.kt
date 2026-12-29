@@ -29,4 +29,10 @@ object Accounting {
         return Balance((snap?.amount ?: 0) + later.sumOf(::delta), later.maxOfOrNull { it.timestamp } ?: snap?.timestamp,
             later.isNotEmpty() && account != Account.CASH)
     }
+    /** The balance at each of [ends] (ascending instants), or null before the first known balance. */
+    fun history(account: Account, transactions: List<TxnEntity>, snapshots: List<BalanceEntity>, ends: List<Long>): List<Long?> {
+        val rows = transactions.filter { it.account == account.name }
+        val known = snapshots.filter { it.account == account.name }
+        return ends.map { end -> balance(account, rows.filter { it.timestamp < end }, known.filter { it.timestamp < end }).amount }
+    }
 }
