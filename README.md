@@ -4,6 +4,8 @@
 
 An Android money manager for bKash, EBL, DBBL/Rocket and mobile airtime. Ledger turns transaction SMS and bank statements into account balances, spending reports and payment reminders. All processing happens on the device.
 
+Developed by **Tanim**.
+
 <p>
   <img src="docs/home.png" width="200" alt="Account balances">
   <img src="docs/stats.png" width="200" alt="Monthly insights">
