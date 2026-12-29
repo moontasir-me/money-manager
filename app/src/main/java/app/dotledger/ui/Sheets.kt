@@ -277,7 +277,10 @@ fun AddSheet(vm: MainVm, onDismiss: () -> Unit) {
     }
 }
 
-/** Edit / create a due. [due] == null creates a manual monthly reminder. */
+/**
+ * [due] == null creates the user's own monthly reminder, which can be edited, paid and stopped.
+ * Loans and DPS are read-only: they follow their SMS and statements.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
@@ -293,7 +296,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = N.c.surface,
         dragHandle = { DragHandle() }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().imePadding()) {
-            Caption(if (due == null) "New monthly reminder" else "${if (due.kind == DueKind.DPS) "DPS" else due.kind.lowercase().replaceFirstChar { it.uppercase() }} · ${Fmt.dueIn(due.nextDue).lowercase()}")
+            Caption(if (due == null) "New monthly reminder" else "${if (due.kind == DueKind.DPS) "DPS" else due.kind.lowercase().replaceFirstChar { it.uppercase() }} · ${if (due.isFinished()) "finished" else Fmt.dueIn(due.nextDue).lowercase()}")
             Spacer(Modifier.height(14.dp))
             if (due != null) {
                 AmountDots(due.amount, pitch = 6.dp, fracColor = N.c.red, prefixColor = N.c.red)
@@ -306,11 +309,16 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
                 }
                 if (due.kind == DueKind.DPS) DpsPlanView(due)
             }
+            if (due != null && due.kind != DueKind.CUSTOM) {
+                if (due.kind == DueKind.LOAN) InfoRow("NEXT DUE", Fmt.epochDay(due.nextDue) + " " + LocalDate.ofEpochDay(due.nextDue).year)
+                Spacer(Modifier.height(8.dp))
+                Caption(if (due.isFinished()) "Closed by the maturity SMS" else "Updates by itself from SMS and statements", size = 12.sp)
+            } else {
             Caption("Name")
             Spacer(Modifier.height(8.dp))
-            NField(title, { title = it.take(40) }, "e.g. Rent, Card bill, DPS")
+            NField(title, { title = it.take(40) }, "e.g. Rent, Card bill")
             Spacer(Modifier.height(14.dp))
-            Caption(if (due?.kind == DueKind.LOAN) "INSTALLMENT" else "AMOUNT")
+            Caption("AMOUNT")
             Spacer(Modifier.height(8.dp))
             NField(amount, { s -> amount = s.filter { it.isDigit() || it == '.' }.take(12) }, "0.00",
                 keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal), mono = true)
@@ -328,14 +336,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
             if (due != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NButton("Stop", { scope.launch{if(vm.stopDueEntry(due)){state.hide();onDismiss()}} }, Modifier.weight(1f), filled = false, danger = true)
-                    // Loans follow repayment SMS / statements; a manual tick would be undone by the next rebuild.
-                    if (due.kind != DueKind.LOAN) {
-                        NButton("Paid", { scope.launch{if(vm.payDue(due)){state.hide();onDismiss()}} }, Modifier.weight(1f), filled = false)
-                    }
-                }
-                if (due.kind == DueKind.LOAN) {
-                    Spacer(Modifier.height(8.dp))
-                    Caption("Updates from repayment SMS or statement", size = 12.sp)
+                    NButton("Paid", { scope.launch{if(vm.payDue(due)){state.hide();onDismiss()}} }, Modifier.weight(1f), filled = false)
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -349,6 +350,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
                     if(saved){state.hide();onDismiss()} }
                 }
             }, Modifier.fillMaxWidth(), enabled = !vm.busy && parsed != null && title.isNotBlank())
+            }
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -387,6 +389,11 @@ private fun DpsPlanView(due: DueEntity) {
     InfoRow("PLAN", if (due.everyDays == 7) "Weekly" else if (weekly) "Every ${due.everyDays} days" else "Monthly")
     InfoRow("SAVED", Fmt.money(due.paid))
     InfoRow("SINCE", Fmt.epochDay(due.firstDue))
+    if (due.isFinished()) {
+        InfoRow("MATURED", Fmt.epochDay(due.nextDue) + " " + LocalDate.ofEpochDay(due.nextDue).year)
+        InfoRow("RECEIVED", Fmt.money(due.principal ?: 0))
+        return
+    }
     Spacer(Modifier.height(12.dp))
     Caption("Next", size = 12.sp)
     Spacer(Modifier.height(8.dp))

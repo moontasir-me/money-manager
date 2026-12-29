@@ -32,6 +32,11 @@ object DpsSms {
         "(?i)(?:BDT|Tk)\\.?\\s*$MONEY\\s+(?:has\\s+been\\s+)?(?:successfully\\s+)?deposited\\s+as\\s+installment\\s+" +
             "(?:in|to)\\s+your\\s+$PLAN(?:\\s+A/?C\\s*(?:no\\.?)?\\s*[:#]?\\s*([0-9X*]+))?",
     )
+    /** "your Weekly DPS A/C 0000… with IDLC has been opened on 23 Nov 2026 with installment of BDT 1,000" – the first installment. */
+    private val OPENED = Regex(
+        "(?i)your\\s+(?:(weekly|monthly)\\s+)?DPS\\s+A/?C\\s*(?:no\\.?)?\\s*[:#]?\\s*([0-9X*]+)\\s+with\\s+([A-Za-z]+)\\s+has\\s+been\\s+opened\\b" +
+            ".*?installment\\s+of\\s+(?:BDT|Tk)\\.?\\s*$MONEY",
+    )
     private val BALANCE = Regex("(?i)balance\\s+(?:is\\s+)?(?:BDT|Tk)\\.?\\s*$MONEY")
     private val MATURITY = Regex("(?i)maturity\\s+amount\\s+of\\s+(?:BDT|Tk)\\.?\\s*$MONEY\\s+against\\s+your\\s+$PLAN")
 
@@ -53,6 +58,10 @@ object DpsSms {
                 weekly = frequency(m.groupValues[3]),
                 accountTail = m.groupValues[4].takeLast(4).ifEmpty { null },
             )
+        }
+        OPENED.find(text)?.let { m ->
+            val amount = paisa(m.groupValues[4]) ?: return null
+            return Event.Installment(m.groupValues[3].uppercase(), amount, null, frequency(m.groupValues[1]), m.groupValues[2].takeLast(4))
         }
         MATURITY.find(text)?.let { m ->
             val amount = paisa(m.groupValues[1]) ?: return null

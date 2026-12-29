@@ -98,9 +98,12 @@ fun accountBalances(txns: List<TxnEntity>, latest: List<BalanceEntity>): Map<Acc
 /** Per-call phone charges: kept for the phone balance, hidden from the main lists. */
 fun TxnEntity.isMicro(): Boolean = acc() == Account.PHONE && category == Categories.CALL
 
+/** A DPS that matured; its [DueEntity.principal] is the amount paid out. */
+fun DueEntity.isFinished(): Boolean = kind == DueKind.DPS && !active && principal != null
+
 /** "WEEKLY · 1,000 · SAVED 26,000" for DPS, "500.00 LEFT" for loans, the amount otherwise. */
 fun DueEntity.subtitle(): String = when (kind) {
-    DueKind.DPS -> listOf(
+    DueKind.DPS -> if (isFinished()) "SAVED ${Fmt.whole(paid)} · RECEIVED ${Fmt.whole(principal ?: 0)}" else listOf(
         if (everyDays == 7) "WEEKLY" else if (everyDays > 0) "EVERY $everyDays DAYS" else "MONTHLY",
         Fmt.whole(amount),
         "SAVED ${Fmt.whole(paid)}",

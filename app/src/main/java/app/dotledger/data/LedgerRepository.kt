@@ -49,26 +49,29 @@ class LedgerRepository(
 
     /**
      * Parses and stores one SMS. Duplicates are ignored, OTPs are dropped without a trace.
-     * [receivedAt] is when the phone got it; [live] means it just arrived, so confirmation notifications are shown.
+     * [receivedAt] is the sent time carried by the SMS, the same in the live broadcast and the inbox;
+     * [arrivedAt] is when the inbox stored it, which can be hours later. [live] means it just arrived, so confirmation notifications are shown.
      */
-    suspend fun ingest(sender: String, body: String, receivedAt: Long, live: Boolean = false, expectedGeneration: Long? = null): Outcome {
+    suspend fun ingest(sender: String, body: String, receivedAt: Long, live: Boolean = false, expectedGeneration: Long? = null, arrivedAt: Long = receivedAt): Outcome {
         val outcome = mutations.run {
-            if (!prefs.trackingEnabled || receivedAt < prefs.trackingSince || (expectedGeneration != null && expectedGeneration != prefs.generation)) Outcome.IGNORED
-            else ingestLocked(sender, body, receivedAt, live)
+            if (!prefs.trackingEnabled || maxOf(receivedAt, arrivedAt) < prefs.trackingSince || (expectedGeneration != null && expectedGeneration != prefs.generation)) Outcome.IGNORED
+            else ingestLocked(sender, body, receivedAt, arrivedAt, live)
         }
         if (live && (outcome == Outcome.ADDED || outcome == Outcome.DUE)) DuesWidget.refresh(context)
         if(live && outcome in setOf(Outcome.ADDED,Outcome.BALANCE,Outcome.DUE)) {onLedgerChanged();checkAlerts()}
         return outcome
     }
 
-    private suspend fun ingestLocked(sender: String, body: String, receivedAt: Long, live: Boolean): Outcome {
+    private suspend fun ingestLocked(sender: String, body: String, receivedAt: Long, arrivedAt: Long, live: Boolean): Outcome {
         // When it happened (written in the SMS) orders entries and balances; when it arrived is kept too.
         val timestamp = SmsTime.eventTime(body, receivedAt)
         // A DPS provider's own SMS (IDLC installment / maturity), recognised by content whatever the sender.
         val dps = if (SmsParser.isOtp(body)) null else DpsSms.parse(body)?.takeIf { DpsSms.trustedSender(sender, it.provider) }
         if (dps != null) {
             val prefix = "dps:" + Util.sha1(body.replace(WHITESPACE, " ").trim())
-            if (dao.dpsEvents().any { it.dedupeKey.startsWith(prefix) && kotlin.math.abs(it.timestamp - timestamp) <= 120000 }) return Outcome.DUPLICATE
+            if (dao.dpsEvents().any { it.dedupeKey.startsWith(prefix) &&
+                    // The balance in an installment SMS makes its text unique; other texts may repeat.
+                    ((dps as? DpsSms.Event.Installment)?.balance != null || listOf(timestamp, arrivedAt).any { t -> kotlin.math.abs(it.timestamp - t) <= SAME_MESSAGE_MS }) }) return Outcome.DUPLICATE
             val key = "$prefix:$receivedAt"
             if (!dues.addDpsEvent(dps, key, timestamp)) return Outcome.DUPLICATE
             if(live) dues.onDpsActivity(dps.provider, dao.allTxns(), true)
@@ -99,6 +102,13 @@ class LedgerRepository(
                 if (dues.addLoan(r, key, timestamp, live)) Outcome.DUE else Outcome.DUPLICATE
             }
 
+            is ParseResult.LoanDue -> {
+                dao.deleteUnmatched("u:" + keyFor(r.account, body))
+                val added = dues.addLoanDue(r, timestamp)
+                if (added && live) dues.rebuildLoans(dao.allTxns())
+                if (added) Outcome.DUE else Outcome.DUPLICATE
+            }
+
             is ParseResult.BalanceOnly -> {
                 val key = keyFor(r.account, body)
                 dao.deleteUnmatched("u:$key")
@@ -115,7 +125,16 @@ class LedgerRepository(
 
             is ParseResult.Transaction -> {
                 val baseKey = keyFor(r.account, body)
-                if (r.trxId == null && dao.nearMessage(baseKey, receivedAt - 120000, receivedAt + 120000) != null) return Outcome.DUPLICATE
+                if (r.trxId == null) {
+                    val known = listOf(receivedAt, arrivedAt).distinct().mapNotNull { dao.nearMessage(baseKey, it - SAME_MESSAGE_MS, it + SAME_MESSAGE_MS) }
+                    // Older versions stored a late SMS once by sent time and once by arrival time.
+                    if (known.size == 2 && known.map { it.id }.distinct().size == 2 && known.none { it.deleted }) {
+                        val extra = known.maxBy { it.id }
+                        dao.softDelete(extra.id)
+                        dao.deleteTxnBalances(extra.id)
+                    }
+                    if (known.isNotEmpty()) return Outcome.DUPLICATE
+                }
                 val key = if (r.trxId == null) "$baseKey:$receivedAt" else baseKey
                 dao.deleteUnmatched("u:$baseKey")
                 val category = Categorizer.categorize(r.account, r.direction, body, r.counterparty, rules(), r.tag)
@@ -161,7 +180,7 @@ class LedgerRepository(
                     r.balance?.let { addBalance(r.account, it, timestamp, "t:$key", txnId = id) }
                     if(live) when (r.tag) {
                         TxnTag.DPS -> dues.onDpsActivity(DpsSms.providerOf(r.counterparty ?: "DPS"), dao.allTxns(), live)
-                        TxnTag.LOAN_REPAY -> dues.recordLoanRepayment(r.amount, timestamp, live)
+                        TxnTag.LOAN_REPAY -> dues.onLoanRepayment(dao.allTxns(), r.amount)
                         TxnTag.LOAN_IN, null -> Unit
                     }
                     Outcome.ADDED
@@ -214,6 +233,12 @@ class LedgerRepository(
                             dao.deleteBalance("t:" + t.dedupeKey)
                             dues.addLoan(r, t.dedupeKey, t.timestamp, live = false)
                         }
+                        // Versions before 1.21 recorded "will be deducted" notices as payments.
+                        is ParseResult.LoanDue -> {
+                            dao.softDelete(t.id)
+                            dao.deleteTxnBalances(t.id)
+                            dues.addLoanDue(r, t.timestamp)
+                        }
                         is ParseResult.Transaction -> {
                             val received = t.receivedAt.takeIf { it > 0 } ?: t.timestamp
                             val time = SmsTime.eventTime(body, received)
@@ -263,7 +288,7 @@ class LedgerRepository(
             var unmatched = 0
             val cursor = resolver.query(
                 Telephony.Sms.Inbox.CONTENT_URI,
-                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
+                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.DATE_SENT),
                 "${Telephony.Sms.DATE} >= ?", arrayOf(sinceMs.toString()),
                 "${Telephony.Sms.DATE} ASC",
             ) ?: throw IllegalStateException("SMS inbox unavailable")
@@ -271,11 +296,14 @@ class LedgerRepository(
                 val iAddress = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
                 val iBody = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
                 val iDate = c.getColumnIndexOrThrow(Telephony.Sms.DATE)
+                val iSent = c.getColumnIndex(Telephony.Sms.DATE_SENT)
                 while (c.moveToNext()) {
                     scanned++
                     val address = c.getString(iAddress) ?: continue
                     val body = c.getString(iBody) ?: continue
-                    when (ingest(address, body, c.getLong(iDate), expectedGeneration = generation)) {
+                    val arrived = c.getLong(iDate)
+                    val sent = if (iSent >= 0) c.getLong(iSent) else 0L
+                    when (ingest(address, body, if (sent > 0) sent else arrived, expectedGeneration = generation, arrivedAt = arrived)) {
                         Outcome.ADDED -> added++
                         Outcome.BALANCE, Outcome.DUE -> balances++
                         Outcome.OTP -> otp++
@@ -425,6 +453,7 @@ class LedgerRepository(
 
     private companion object {
         val WHITESPACE = Regex("\\s+")
+        const val SAME_MESSAGE_MS = 2 * 60 * 1000L
         const val BALANCE_BUCKET_MS = 10 * 60 * 1000L
         const val SYNC_OVERLAP_MS = 2 * 24 * 60 * 60 * 1000L
         const val FIRST_SYNC_MS = 3 * 24 * 60 * 60 * 1000L

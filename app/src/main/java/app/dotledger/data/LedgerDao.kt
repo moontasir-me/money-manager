@@ -97,6 +97,10 @@ interface LedgerDao {
     @Query("SELECT * FROM dues WHERE active = 1 ORDER BY nextDue, id")
     fun observeActiveDues(): Flow<List<DueEntity>>
 
+    /** Matured DPS plans, newest first; [DueEntity.nextDue] is the day they matured. */
+    @Query("SELECT * FROM dues WHERE kind = 'DPS' AND active = 0 AND principal IS NOT NULL ORDER BY nextDue DESC, id DESC")
+    fun observeFinishedDps(): Flow<List<DueEntity>>
+
     @Query("SELECT * FROM dues WHERE active = 1 ORDER BY nextDue, id")
     suspend fun activeDues(): List<DueEntity>
 

@@ -7,7 +7,11 @@ import app.dotledger.sms.DpsSms
 import app.dotledger.sms.SmsParser
 import app.dotledger.sms.TxnTag
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlin.math.abs
+
+/** The lender's SMS announcing an installment of [amount] on [due] (epoch day), received at [time]. */
+data class LoanDueNotice(val amount: Long, val due: Long, val time: Long)
 
 /** Pure loan arithmetic, shared by live updates and full rebuilds. */
 object LoanMath {
@@ -21,30 +25,48 @@ object LoanMath {
         val paid = d.paid + amount
         val principal = d.principal ?: 0L
         val closed = principal > 0 && paid >= principal - TOLERANCE
-        val installmentsCovered = if (d.amount > 0) paid / d.amount else 0
+        val installmentsCovered = covered(paid, d.amount)
         val next = LocalDate.ofEpochDay(d.firstDue).plusMonths(installmentsCovered).toEpochDay()
         return d.copy(paid = paid, active = !closed && !d.userStopped, nextDue = maxOf(d.nextDue, next))
     }
 
+    /** Installments paid by [paid]; paying early costs up to 1% less interest and still counts in full. */
+    private fun covered(paid: Long, installment: Long): Long = if (installment > 0) (paid + paid / 100) / installment else 0
+
+    private fun sameInstallment(d: DueEntity, amount: Long) = abs(d.amount - amount) <= maxOf(TOLERANCE, d.amount / 100)
+
     /**
-     * Picks the loan a repayment belongs to. bKash repayment SMS don't name the loan, so prefer
-     * one the payment exactly pays off, otherwise the oldest still open.
+     * Picks the loan a repayment belongs to. bKash repayment SMS don't name the loan, so prefer the
+     * one with that installment, then one the payment pays off, otherwise the oldest still open.
      */
     fun target(open: List<DueEntity>, amount: Long): DueEntity? =
-        open.firstOrNull { remaining(it) in 1..(amount + TOLERANCE) } ?: open.firstOrNull()
+        open.firstOrNull { sameInstallment(it, amount) }
+            ?: open.firstOrNull { remaining(it) in 1..(amount + TOLERANCE) }
+            ?: open.firstOrNull()
 
     /**
      * Recomputes every loan from scratch: start unpaid, then apply each repayment
-     * ([timestamp] to [amount]) in time order. Used after imports, statements and upgrades.
+     * (time to amount) in time order. The lender's latest [notices] then set the due date of their loan.
      */
-    fun replay(loans: List<DueEntity>, repayments: List<Pair<Long, Long>>): List<DueEntity> {
+    fun replay(loans: List<DueEntity>, repayments: List<Pair<Long, Long>>, notices: List<LoanDueNotice> = emptyList()): List<DueEntity> {
         val state = loans.sortedWith(compareBy({ it.createdAt }, { it.id }))
             .map { it.copy(paid = 0, nextDue = it.firstDue, active = !it.userStopped) }
             .toMutableList()
+        val applied = HashMap<Long, MutableList<Pair<Long, Long>>>()
         for ((time, amount) in repayments.sortedBy { it.first }) {
             val open = state.filter { it.active && it.createdAt <= time }
             val chosen = target(open, amount) ?: continue
             state[state.indexOf(chosen)] = withPayment(chosen, amount)
+            applied.getOrPut(chosen.id) { mutableListOf() } += time to amount
+        }
+        val dated = HashSet<Long>()
+        for (n in notices.sortedByDescending { it.time }) {
+            val i = state.indexOfFirst { it.active && it.id !in dated && it.createdAt <= n.time && sameInstallment(it, n.amount) }
+            if (i < 0) continue
+            val loan = state[i]
+            val since = applied[loan.id].orEmpty().filter { it.first > n.time }.sumOf { it.second }
+            state[i] = loan.copy(nextDue = LocalDate.ofEpochDay(n.due).plusMonths(covered(since, loan.amount)).toEpochDay())
+            dated += loan.id
         }
         return state
     }
@@ -104,6 +126,7 @@ data class DpsPlan(
     val saved: Long,
     val maturedAmount: Long?,
     val identity: String = "",
+    val maturedAt: Long? = null,
 ) {
     val matured: Boolean get() = maturedAmount != null
 }
@@ -120,17 +143,17 @@ object DpsPlanner {
             it.source != TxnSource.MANUAL && SmsParser.tagFor(Direction.OUT, it.body.orEmpty()) == TxnTag.DPS) }
         .map { DpsPayment(DpsSms.providerOf(it.counterparty, it.body.takeIf { _ -> it.source == TxnSource.STATEMENT }), it.timestamp, it.amount) }
 
-    /** The day after [lastPaid] on which the plan is due again. */
-    fun nextDue(lastPaid: LocalDate, everyDays: Int): LocalDate =
-        if (everyDays > 0) lastPaid.plusDays(everyDays.toLong()) else lastPaid.plusMonths(1)
-
     /**
-     * Keeps a manual "Paid", which is at most one interval ahead of the recorded payments. Any other
-     * later date was computed with the wrong interval and is dropped.
+     * The next date on the plan's own schedule, which starts on [firstPaid]. A payment a day late or
+     * early counts for its nearest date, so a Monday plan stays on Mondays.
      */
-    fun keepManual(old: DueEntity?, computed: Long, everyDays: Int): Long {
-        val oneAhead = nextDue(LocalDate.ofEpochDay(computed), everyDays).toEpochDay()
-        return old?.nextDue?.takeIf { old.everyDays == everyDays && it in computed..oneAhead } ?: computed
+    fun nextDue(firstPaid: LocalDate, lastPaid: LocalDate, everyDays: Int): LocalDate {
+        val days = ChronoUnit.DAYS.between(firstPaid, lastPaid)
+        if (everyDays > 0) return firstPaid.plusDays(((days + everyDays / 2) / everyDays + 1) * everyDays)
+        val month = ChronoUnit.MONTHS.between(firstPaid, lastPaid)
+        val nearest = if (abs(ChronoUnit.DAYS.between(firstPaid.plusMonths(month + 1), lastPaid)) <
+            ChronoUnit.DAYS.between(firstPaid.plusMonths(month), lastPaid)) month + 1 else month
+        return firstPaid.plusMonths(nearest + 1)
     }
 
     private const val DAY_MS = 24 * 60 * 60 * 1000L
@@ -165,7 +188,7 @@ object DpsPlanner {
                 fun close(end: DpsMaturity?) {
                     if (current.isEmpty()) return
                     val p = build(provider, ++seq, current, end?.amount, frequency)
-                    result += p.copy(identity = "dps:${provider.lowercase()}:${tail ?: "unassigned"}:$generation")
+                    result += p.copy(identity = "dps:${provider.lowercase()}:${tail ?: "unassigned"}:$generation", maturedAt = end?.time)
                     frequency = p.everyDays == WEEKLY
                     current = mutableListOf()
                 }

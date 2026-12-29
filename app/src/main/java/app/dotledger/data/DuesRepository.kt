@@ -35,24 +35,40 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
         return@run true
     }
 
-    /**
-     * Applies a repayment to an open loan: one it pays off (≈ remaining principal), otherwise the
-     * oldest. bKash repayment SMS don't name the loan, so this is a best guess the user can edit.
-     */
-    suspend fun recordLoanRepayment(amount: Long, timestamp: Long, live: Boolean) = mutations.run {
-        val loans = dao.openLoans().filter { it.createdAt <= timestamp }
-        val target = LoanMath.target(loans, amount) ?: return@run
-        val updated = LoanMath.withPayment(target, amount)
-        dao.updateDue(updated)
-        clearObsoleteReminder(target, updated)
-        if (live) {
-            Notifier.activity(
-                context, "Loan repayment · ৳${Util.money(amount)}",
-                if (!updated.active) "${target.title} is fully repaid."
-                else "${target.title}: ৳${Util.money(LoanMath.remaining(updated))} left · next due ${Util.dayLabel(updated.nextDue)}.",
-                tone=NoticeTone.SUCCESS,
-            )
+    /** Remembers the due date the lender announced, so rebuilds keep it. Returns false if already known. */
+    suspend fun addLoanDue(notice: ParseResult.LoanDue, timestamp: Long): Boolean = mutations.run {
+        dao.insertDpsEvent(
+            DpsEventEntity(
+                provider = notice.account.name, type = LOAN_DUE, amount = notice.amount, accountTail = notice.due.toString(),
+                timestamp = timestamp, dedupeKey = "loan-due:${notice.account.name}:${notice.due}:${notice.amount}",
+            ),
+        ) != -1L
+    }
+
+    /** Recomputes every loan from the recorded repayments and the lender's due notices. */
+    suspend fun rebuildLoans(txns: List<TxnEntity>): List<DueEntity> = mutations.run {
+        val repayments = txns
+            .filter { it.direction == Direction.OUT.name && it.category == Categories.LOAN_REPAY }
+            .map { it.timestamp to it.amount }
+        val notices = dao.dpsEvents().filter { it.type == LOAN_DUE }.mapNotNull { e ->
+            runCatching { LocalDate.parse(e.accountTail.orEmpty()) }.getOrNull()?.let { LoanDueNotice(e.amount, it.toEpochDay(), e.timestamp) }
         }
+        val before = dao.allLoans().associateBy { it.id }
+        val replayed = LoanMath.replay(before.values.toList(), repayments, notices)
+        dao.updateDues(replayed)
+        replayed.forEach { clearObsoleteReminder(before.getValue(it.id), it) }
+        replayed.filter { it.paid != before.getValue(it.id).paid }
+    }
+
+    /** A repayment SMS that just arrived: updates its loan and says where the loan stands. */
+    suspend fun onLoanRepayment(txns: List<TxnEntity>, amount: Long) = mutations.run {
+        val updated = rebuildLoans(txns).lastOrNull() ?: return@run
+        Notifier.activity(
+            context, "Loan repayment · ৳${Util.money(amount)}",
+            if (!updated.active) "${updated.title} is fully repaid."
+            else "${updated.title}: ৳${Util.money(LoanMath.remaining(updated))} left · next due ${Util.dayLabel(updated.nextDue)}.",
+            tone=NoticeTone.SUCCESS,
+        )
     }
 
     // ---------------- DPS ----------------
@@ -93,7 +109,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
             Notifier.dps(
                 context, provider, "$provider DPS · ৳${Util.money(plan.amount)} paid",
                 "Saved ৳${Util.money(plan.saved)} · ${plan.installments} installments · " +
-                    "next due ${Util.dayLabel(nextDue(plan.lastPaid, plan.everyDays))} ($every).",
+                    "next due ${Util.dayLabel(nextDue(plan))} ($every).",
             )
         }
     }
@@ -103,7 +119,9 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
      * ("dps:<provider>:<n>"); a matured plan stays as an inactive row for history.
      */
     private suspend fun rebuildDps(txns: List<TxnEntity>): List<DpsPlan> {
-        val events = dao.dpsEvents()
+        // Older versions could store one late SMS twice; the balance identifies the installment.
+        val events = dao.dpsEvents().filter { it.type != LOAN_DUE }
+            .distinctBy { if (it.balance != null || it.type == MATURED) listOf(it.provider, it.type, it.accountTail, it.amount, it.balance) else listOf(it.id) }
         val payments = DpsPlanner.walletPayments(txns) +
             events.filter { it.type == INSTALLMENT }
                 .map { DpsPayment(it.provider, it.timestamp, it.amount, it.balance, it.weekly, it.accountTail) }
@@ -115,26 +133,27 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
         for (plan in plans) {
             val key = plan.identity
             val same = existing.firstOrNull { it.dedupeKey == key }
-            // Rows from older versions ("dps:<counterparty>") carry over their stop / reminder state.
+            // Rows from older versions ("dps:<counterparty>") carry over their reminder state.
             val legacy = existing.filter { it.id !in kept && it.title.contains(plan.provider, true) &&
                 it.firstDue == Util.dateOf(plan.firstPaid).toEpochDay() && it.amount == plan.amount }.singleOrNull()
             val old = same ?: legacy
-            val computed = nextDue(plan.lastPaid, plan.everyDays)
+            val next = nextDue(plan)
+            // Without a maturity SMS a plan ends quietly once several installments in a row are missing.
+            val lapsed = next + LAPSED_INTERVALS * (if (plan.everyDays > 0) plan.everyDays else 30) < LocalDate.now().toEpochDay()
             val row = DueEntity(
                 id = old?.id ?: 0,
                 kind = DueKind.DPS,
                 title = "${plan.provider} DPS" + (plan.accountTail?.let { " ··$it" } ?: " · unassigned"),
                 amount = plan.amount,
                 firstDue = Util.dateOf(plan.firstPaid).toEpochDay(),
-                // A manual "Paid" on the same plan may have moved it further ahead.
-                nextDue = DpsPlanner.keepManual(same, computed, plan.everyDays),
+                // A finished plan keeps the day it matured.
+                nextDue = plan.maturedAt?.let { Util.dateOf(it).toEpochDay() } ?: next,
                 paid = plan.saved,
                 principal = plan.maturedAmount,
-                active = !plan.matured && old?.userStopped != true,
+                active = !plan.matured && !lapsed,
                 createdAt = plan.firstPaid,
                 dedupeKey = key,
                 lastNotified = old?.lastNotified,
-                userStopped = old?.userStopped ?: false,
                 everyDays = plan.everyDays,
             )
             if (old == null) kept += dao.insertDue(row) else {
@@ -143,15 +162,15 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
                 kept += old.id
             }
         }
-        existing.filter { it.id !in kept && !it.userStopped }.forEach {
+        existing.filter { it.id !in kept }.forEach {
             dao.deleteDue(it.id)
             Notifier.cancelReminder(context, it.id)
         }
         return plans
     }
 
-    private fun nextDue(lastPaid: Long, everyDays: Int): Long =
-        DpsPlanner.nextDue(Util.dateOf(lastPaid), everyDays).toEpochDay()
+    private fun nextDue(plan: DpsPlan): Long =
+        DpsPlanner.nextDue(Util.dateOf(plan.firstPaid), Util.dateOf(plan.lastPaid), plan.everyDays).toEpochDay()
 
     // ---------------- all dues ----------------
 
@@ -160,14 +179,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
      * loan logic existed (or via a statement) are counted.
      */
     suspend fun rebuild(txns: List<TxnEntity>) = mutations.run {
-        val repayments = txns
-            .filter { it.direction == Direction.OUT.name && it.category == Categories.LOAN_REPAY }
-            .map { it.timestamp to it.amount }
-        val previous = dao.allLoans()
-        val replayed = LoanMath.replay(previous, repayments)
-        dao.updateDues(replayed)
-        val before = previous.associateBy { it.id }
-        replayed.forEach { updated -> clearObsoleteReminder(before.getValue(updated.id), updated) }
+        rebuildLoans(txns)
         rebuildDps(txns)
     }
 
@@ -191,7 +203,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
             if (d.lastNotified == key) continue
             val text = when (stage) {
                 "late" -> "was due ${Util.dayLabel(d.nextDue)}." +
-                    if (d.kind == DueKind.CUSTOM) "" else " No payment SMS found. Already paid? Open Ledger to mark it"
+                    if (d.kind == DueKind.CUSTOM) "" else " No payment SMS yet; this clears by itself when it arrives"
                 "0" -> "is due today"
                 "1" -> "is due tomorrow"
                 else -> "is due in $days days (${Util.dayLabel(d.nextDue)})"
@@ -206,7 +218,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
         if (!after.active || before.nextDue != after.nextDue) Notifier.cancelReminder(context, after.id)
     }
 
-    /** Stops reminders for good; survives rebuilds. */
+    /** Stops one of the user's own reminders. Loans and DPS follow their SMS instead. */
     suspend fun stop(d: DueEntity) = save(d.copy(active = false, userStopped = true))
 
     suspend fun save(d: DueEntity) = mutations.run {
@@ -218,7 +230,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
         DuesWidget.refresh(context)
     }
 
-    /** Manual "paid": moves the due one interval ahead (a week for weekly plans, else a month). */
+    /** "Paid" on one of the user's own reminders: moves it one interval ahead. */
     suspend fun markPaid(d: DueEntity) = mutations.run {
         val next = LocalDate.ofEpochDay(d.nextDue)
         val updated = d.copy(nextDue = (if (d.everyDays > 0) next.plusDays(d.everyDays.toLong()) else next.plusMonths(1)).toEpochDay())
@@ -230,5 +242,9 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
     private companion object {
         const val INSTALLMENT = "INSTALLMENT"
         const val MATURED = "MATURED"
+        const val LAPSED_INTERVALS = 5
+
+        /** A lender's due notice; [DpsEventEntity.accountTail] holds the ISO due date. */
+        const val LOAN_DUE = "LOAN_DUE"
     }
 }

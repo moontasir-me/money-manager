@@ -70,6 +70,7 @@ fun HomeScreen(
 ) {
     val unread by vm.unmatched.collectAsStateWithLifecycle()
     val dues by vm.dues.collectAsStateWithLifecycle()
+    val finished by vm.finishedDps.collectAsStateWithLifecycle()
     val limits by vm.lowLimits.collectAsStateWithLifecycle()
     val txns by vm.txns.collectAsStateWithLifecycle()
     val latest by vm.balances.collectAsStateWithLifecycle()
@@ -161,6 +162,17 @@ fun HomeScreen(
                         DueRow(d, today) { onOpenDue(d) }
                         if (i < shown.lastIndex) Hairline()
                     }
+                }
+            }
+        }
+
+        if (finished.isNotEmpty()) item { SectionTitle("Finished DPS", null) {} }
+        if (finished.isNotEmpty()) item {
+            NCard(Modifier.fillMaxWidth(), padding = 0.dp) {
+                val shown = finished.take(3)
+                shown.forEachIndexed { i, d ->
+                    DueRow(d, today) { onOpenDue(d) }
+                    if (i < shown.lastIndex) Hairline()
                 }
             }
         }
@@ -362,7 +374,8 @@ private fun AccountTile(acc: Account, bal: AccBal, modifier: Modifier, low: Bool
 @Composable
 private fun DueRow(d: DueEntity, today: Long, onClick: () -> Unit) {
     val c = N.c
-    val days = d.nextDue - today
+    val done = d.isFinished()
+    val days = if (done) Long.MAX_VALUE else d.nextDue - today
     val hot = days <= 3
     Row(Modifier.fillMaxWidth().tap(onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(42.dp).clip(CircleShape).background(if(days<=0)app.dotledger.ui.theme.NothingRed else if(hot)c.warningSoft else c.surface2), contentAlignment = Alignment.Center) {
@@ -379,9 +392,10 @@ private fun DueRow(d: DueEntity, today: Long, onClick: () -> Unit) {
                 when {
                     days < 0 -> "Late"
                     days == 0L -> "Today"
+                    done -> LocalDate.ofEpochDay(d.nextDue).month.getDisplayName(TextStyle.SHORT, Locale.US) + " · Done"
                     else -> LocalDate.ofEpochDay(d.nextDue).month.getDisplayName(TextStyle.SHORT, Locale.US)
                 },
-                color = if(days<=0)c.red else if(hot)c.warning else c.dim, size = 11.sp,
+                color = if(done)c.success else if(days<=0)c.red else if(hot)c.warning else c.dim, size = 11.sp,
             )
         }
     }

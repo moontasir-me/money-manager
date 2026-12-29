@@ -8,6 +8,7 @@ import app.dotledger.data.*
 import app.dotledger.model.*
 import app.dotledger.statement.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.YearMonth
@@ -21,7 +22,7 @@ class AuditInstrumentation:Instrumentation() {
         val status=Bundle().apply{putString("class",this@AuditInstrumentation.javaClass.name);putString("test","migrationAndPersistenceSuite");putInt("numtests",1);putInt("current",1)}
         sendStatus(1,status)
         try {
-            runBlocking { migrations();persistence();missedDps();statementReimports();if(android.os.Build.VERSION.SDK_INT>=35)statementButtons() }
+            runBlocking { migrations();persistence();missedDps();lateMessages();statementReimports();if(android.os.Build.VERSION.SDK_INT>=35)statementButtons() }
             sendStatus(0,status)
             finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PASS: $checks Android migration/persistence assertions\n")})
         } catch(e:Throwable) {
@@ -363,6 +364,78 @@ class AuditInstrumentation:Instrumentation() {
             val healed=dao.activeDues().single()
             verify(healed.everyDays==7&&healed.nextDue==after.nextDue,"statement DPS rows join the weekly plan and a stale monthly date is replaced")
         }
+        targetContext.deleteDatabase(name)
+    }
+    /** Data exactly as 1.20 left it after SMS arrived hours late, then the 1.21 inbox re-read and repair. */
+    private suspend fun lateMessages() {
+        if(android.os.Build.VERSION.SDK_INT<29) return
+        val name="late-sms.db";targetContext.deleteDatabase(name)
+        val ctx=object:ContextWrapper(targetContext){override fun getSharedPreferences(name:String,mode:Int)=baseContext.getSharedPreferences("late-$name",mode)}
+        ctx.getSharedPreferences("ledger",Context.MODE_PRIVATE).edit().clear().commit()
+        AppDatabase.create(targetContext,name).scoped { db ->
+            val dao=db.dao();val prefs=Prefs(ctx);val gate=Mutations(db);val dues=DuesRepository(ctx,dao,gate)
+            val ledger=LedgerRepository(ctx,dao,prefs,dues,gate)
+            val zone=java.time.ZoneId.systemDefault();val day=86400000L;val today=LocalDate.now();val now=System.currentTimeMillis()
+            val opened=today.minusDays(36);val due=today.plusDays(3)
+            fun at(d:LocalDate,h:Int)=d.atTime(h,0).atZone(zone).toInstant().toEpochMilli()
+            fun dmy(d:LocalDate)=java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy").format(d)
+            data class Sms(val from:String,val body:String,val sent:Long,val arrived:Long=sent)
+            val sent=now-5*3600000L;val arrived=now-600000L
+            fun idlc(balance:String)="BDT 1,000 has been successfully deposited as installment in your IDLC Weekly DPS A/C 000000000000005678. Current Balance is BDT $balance."
+            fun bkash(id:String,d:LocalDate)="Congratulations! DPS Payment of Tk 1,000.00 to IDLC Finance PLC is successful.  Balance Tk 210.40. TrxID $id at ${dmy(d)} 09:26"
+            val notice="Tk 2073.50  will be deducted from your bKash Account as Loan instalment on ${dmy(due)}. To repay your Loan now, please log in to bKash App: https://bka.sh/x"
+            val call="সময় 00:00:32,কাটা হয়েছে 0.50 Taka,বর্তমান ব্যালেন্স 62.50 Taka"
+            val lastPaid=at(today,0)
+            val matured=opened.minusDays(12)
+            val inbox=listOf(
+                Sms("IDLC",idlc("26,000").replace("5678","1234"),at(matured.minusDays(7),14)),
+                Sms("IDLC","Dear Client, maturity amount of BDT 26,400.50 against your IDLC Weekly DPS A/C 000000000000001234 has been sent to your bKash account. For enquiries: 16409\nFeedback: https://apps.idlc.com/x\nAccount Statement: https://apps.idlc.com/bkash",at(matured,12)),
+                Sms("IDLC","Dear Client, your Weekly DPS A/C 000000000000005678 with IDLC has been opened on 23 Nov 2026 with installment of BDT 1,000. For enquires: 16409",at(opened,20)),
+                Sms("IDLC",idlc("3,000"),at(opened.plusDays(14),18)),Sms("IDLC",idlc("4,000"),at(opened.plusDays(21),17)),
+                Sms("bKash","You have received Loan of Tk 6,000.00 from City Bank in your bKash Account. Your first repayment of TK 2073.50 is due on ${dmy(due)}.",now-4*day),
+                Sms("bKash",bkash("LATEDPS28",opened.plusDays(28)),at(opened.plusDays(28),9)),
+                Sms("bKash",bkash("LATEDPS36",today),lastPaid,arrived),Sms("IDLC",idlc("6,000"),sent,arrived),
+                Sms("bKash",notice,sent,arrived),Sms("Teletalk",call,sent,arrived))
+            // 1.20 stored late messages by sent time (live) and again by arrival time (inbox).
+            for(m in inbox.filter{it.body!=notice&&it.body!=call})ledger.ingest(m.from,m.body,m.sent)
+            for((i,t) in listOf(sent,arrived).withIndex()) {
+                dao.insertTxn(TxnEntity(account="BKASH",direction="OUT",amount=207350,category=Categories.LOAN_REPAY,timestamp=t,receivedAt=t,source="SMS",sender="bKash",body=notice,dedupeKey="false-payment-$i"))
+                val key=Util.sha1("PHONE|"+call.trim())
+                dao.insertTxn(TxnEntity(account="PHONE",direction="OUT",amount=50,balanceAfter=6250,category="Call",timestamp=t,receivedAt=t,source="SMS",sender="Teletalk",body=call,dedupeKey="$key:$t"))
+            }
+            dao.insertDpsEvent(DpsEventEntity(provider="IDLC",type="INSTALLMENT",amount=100000,balance=600000,weekly=true,accountTail="5678",timestamp=arrived,dedupeKey="late-copy"))
+            dues.rebuild(dao.allTxns());dues.stop(dao.dpsDues().single{it.title.contains("5678")})
+            val broken=Accounting.balance(Account.BKASH,dao.allTxns(),dao.allBalances()).amount
+            verify(broken==21040L-2*207350L&&dao.activeDues().none{it.kind=="DPS"},"1.20 state matches the report: bKash -3,936.60 and no DPS due ($broken)")
+
+            val resolver=ContentResolver.wrap(object:ContentProvider() {
+                override fun onCreate()=true
+                override fun getType(uri:android.net.Uri):String?=null
+                override fun insert(uri:android.net.Uri,values:ContentValues?):android.net.Uri?=null
+                override fun delete(uri:android.net.Uri,selection:String?,selectionArgs:Array<out String>?)=0
+                override fun update(uri:android.net.Uri,values:ContentValues?,selection:String?,selectionArgs:Array<out String>?)=0
+                override fun query(uri:android.net.Uri,projection:Array<out String>?,selection:String?,selectionArgs:Array<out String>?,sortOrder:String?):android.database.Cursor =
+                    android.database.MatrixCursor(arrayOf("address","body","date","date_sent")).apply { inbox.forEach { addRow(arrayOf<Any>(it.from,it.body,it.arrived,it.sent)) } }
+            })
+            ledger.importInbox(resolver,0){};ledger.rebuild()
+            verify(Accounting.balance(Account.BKASH,dao.allTxns(),dao.allBalances()).amount==21040L,"repair restores the bKash balance to 210.40")
+            val loan=dao.openLoans().single()
+            verify(LoanMath.remaining(loan)==600000L&&loan.nextDue==due.toEpochDay(),"announced deduction is not a repayment; the loan is due on the announced day")
+            val dps=dao.activeDues().single{it.kind=="DPS"}
+            verify(dps.everyDays==7&&dps.paid==600000L&&dps.nextDue==opened.plusDays(42).toEpochDay(),"running DPS is back, weekly, on its own weekday: $dps")
+            verify(dao.allTxns().count{it.account=="PHONE"}==1,"a late SMS stored twice is reduced to one entry")
+            val before=dao.includingDeleted();ledger.importInbox(resolver,0){};ledger.rebuild()
+            verify(dao.includingDeleted()==before&&dao.activeDues().size==2,"reading the inbox again changes nothing")
+
+            val old=dao.observeFinishedDps().first().single()
+            verify(old.title.contains("1234")&&old.principal==2640050L&&old.paid==2600000L&&old.nextDue==matured.toEpochDay(),"matured DPS is listed as finished with its payout: $old")
+            // Everything below arrives live, with no action from the user.
+            ledger.ingest("bKash","Your Digital Loan Repayment of Tk 2,073.50 is successful. Balance Tk 50.00. TrxID LATELOAN1 at ${dmy(today)} 23:59",now+1000,live=true,arrivedAt=now+1000)
+            verify(dao.openLoans().single().let{it.nextDue==due.plusMonths(1).toEpochDay()&&LoanMath.remaining(it)==600000L-207350L},"repayment SMS alone moves the loan on")
+            ledger.ingest("IDLC","Dear Client, maturity amount of BDT 6,100.00 against your IDLC Weekly DPS A/C 000000000000005678 has been sent to your bKash account.",now+2000,live=true,arrivedAt=now+2000)
+            verify(dao.activeDues().none{it.kind=="DPS"}&&dao.observeFinishedDps().first().size==2,"maturity SMS alone finishes the running DPS")
+        }
+        targetContext.getSystemService(NotificationManager::class.java).cancelAll()
         targetContext.deleteDatabase(name)
     }
     private suspend fun persistence() {

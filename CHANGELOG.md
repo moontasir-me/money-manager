@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.21
+- "Tk … will be deducted … as Loan instalment on …" sets the loan's due date. It was recorded as a payment, which lowered the bKash balance and the loan. Other "will be debited/charged" notices no longer count as payments either.
+- An SMS that reaches the phone late is recorded once. The live receiver filed it by sent time and the inbox check by arrival time.
+- DPS plans keep their own weekday when an installment is paid a day late or early, and IDLC's "DPS has been opened" SMS starts the plan.
+- Loans and DPS update only from SMS and statements: their Paid, Stop, Save and edit controls are gone, and DPS plans stopped earlier are tracked again. Your own reminders keep their buttons.
+- A matured DPS is listed under "Finished DPS" on Home with what was saved and paid out.
+- Loan repayments go to the loan with that installment first.
+- The first launch re-reads the last year of SMS and repairs false payments, duplicates, loans and DPS plans saved by older versions.
+
 ## 1.20
 - DPS payments added from a bKash statement join the provider's plan. They were filed under a separate "DPS" plan, which split the payment history and showed a monthly date.
 - DPS plans are weekly unless the provider says monthly or the payments are a calendar month apart.

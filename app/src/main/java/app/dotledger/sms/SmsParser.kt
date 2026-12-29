@@ -38,6 +38,9 @@ sealed interface ParseResult {
         val installment: Long,
         val firstDue: LocalDate,
     ) : ParseResult
+
+    /** "Tk X will be deducted … as Loan instalment on D" – announces a due date; no money has moved. */
+    data class LoanDue(val account: Account, val amount: Long, val due: LocalDate) : ParseResult
 }
 
 /**
@@ -160,6 +163,13 @@ object SmsParser {
         "(?i)received\\s+loan\\s+of\\s+tk\\.?\\s*$N2\\s+from\\s+(.+?)\\s+in\\s+your.*?" +
             "repayment\\s+of\\s+tk\\.?\\s*$N2\\s+is\\s+due\\s+on\\s+(\\d{1,2})[/-](\\d{1,2})[/-](\\d{2,4})",
     )
+    private val LOAN_DUE = Regex(
+        "(?i)tk\\.?\\s*$N2\\s+will\\s+be\\s+deducted\\b.*?\\bloan\\s+instal+ment\\s+on\\s+(\\d{1,2})[/-](\\d{1,2})[/-](\\d{2,4})",
+    )
+
+    private fun date(day: String, month: String, year: String): LocalDate? = runCatching {
+        LocalDate.of(year.toInt().let { if (it < 100) 2000 + it else it }, month.toInt(), day.toInt())
+    }.getOrNull()
     private val LOAN = Regex("(?i)\\bloan\\b")
     private val REPAY = Regex("(?i)\\b(repayment|repaid|repay|installment|instalment|emi)\\b")
     private val DPS = Regex("(?i)\\bdps\\b")
@@ -183,17 +193,32 @@ object SmsParser {
     fun looksLikePayment(body: String): Boolean = !mentionsOtp(body) && !isNonCompleted(body) &&
         (TRX.containsMatchIn(body) || PAYMENT_KIND.containsMatchIn(body) && MARKER.containsMatchIn(body) && body.any { it.isDigit() })
 
-    fun isNonCompleted(body: String): Boolean = NOT_COMPLETED.containsMatchIn(body)
+    private val FUTURE = Regex(
+        "(?i)\\b(?:will|shall)\\s+be\\s+(?:auto(?:matically)?[\\s-]*)?" +
+            "(?:deducted|debited|charged|collected|adjusted|realized|withdrawn|credited|deposited|paid|transferred)\\b",
+    )
+
+    /** Only announces money that will move later, e.g. "will be deducted on 01/01/2027". */
+    private fun isAnnouncement(body: String): Boolean =
+        FUTURE.containsMatchIn(body) && !TRX.containsMatchIn(body) && !MARKER.containsMatchIn(FUTURE.replace(body, " "))
+
+    /** No money moved: the message reports a failure or announces something for later. */
+    fun isNonCompleted(body: String): Boolean = NOT_COMPLETED.containsMatchIn(body) || isAnnouncement(body)
 
     fun parseBody(account: Account, body: String): ParseResult {
+        LOAN_DUE.find(body)?.takeIf { isAnnouncement(body) }?.let { m ->
+            val g = m.groupValues
+            val amount = toPaisa(g[1])
+            val due = date(g[2], g[3], g[4])
+            if (amount != null && amount > 0 && due != null) return ParseResult.LoanDue(account, amount, due)
+        }
         // A balance in a failed/pending notice is not evidence that money moved.
         if (isNonCompleted(body)) return ParseResult.Unmatched(account)
         LOAN_NOTICE.find(body)?.let { m ->
             val g = m.groupValues
             val principal = toPaisa(g[1])
             val inst = toPaisa(g[3])
-            val year = g[6].toInt().let { if (it < 100) 2000 + it else it }
-            val due = runCatching { LocalDate.of(year, g[5].toInt(), g[4].toInt()) }.getOrNull()
+            val due = date(g[4], g[5], g[6])
             if (principal != null && inst != null && inst > 0 && due != null) {
                 return ParseResult.LoanNotice(account, g[2].trim().take(40), principal, inst, due)
             }

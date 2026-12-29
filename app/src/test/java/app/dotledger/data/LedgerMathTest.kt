@@ -101,4 +101,23 @@ class LedgerMathTest {
         assertEquals(TxnTag.DPS, SmsParser.tagFor(Direction.OUT, "DPS Payment IDLC Finance"))
         assertEquals(TxnTag.LOAN_IN, SmsParser.tagFor(Direction.IN, "Digital Loan Disbursement"))
     }
+
+    @Test fun lendersNoticeSetsTheDueDateUntilItIsPaid() {
+        val l = loan(1, 600_000, 207_350, created = 0, firstDue = LocalDate.of(2026, 12, 15))
+        val other = loan(2, 300_000, 103_540, created = 0, firstDue = LocalDate.of(2027, 1, 16))
+        val notice = LoanDueNotice(207_350, LocalDate.of(2027, 1, 1).toEpochDay(), 5 * day)
+        val waiting = LoanMath.replay(listOf(other, l), emptyList(), listOf(notice)).first { it.id == 1L }
+        assertEquals(LocalDate.of(2027, 1, 1).toEpochDay(), waiting.nextDue)
+        assertEquals(600_000L, LoanMath.remaining(waiting))
+        // The repayment goes to the loan with that installment, not to the older one.
+        val paid = LoanMath.replay(listOf(other, l), listOf(8 * day to 207_350L), listOf(notice))
+        assertEquals(LocalDate.of(2027, 2, 1).toEpochDay(), paid.first { it.id == 1L }.nextDue)
+        assertEquals(0L, paid.first { it.id == 2L }.paid)
+    }
+
+    @Test fun slightlySmallerEarlyRepaymentCoversTheInstallment() {
+        val first = LocalDate.of(2026, 12, 16)
+        val one = LoanMath.replay(listOf(loan(1, 300_000, 103_540, created = 0, firstDue = first)), listOf(day to 103_344L)).single()
+        assertEquals(first.plusMonths(1).toEpochDay(), one.nextDue)
+    }
 }

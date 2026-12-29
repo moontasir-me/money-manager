@@ -328,4 +328,17 @@ class SmsParserTest {
         assertFalse(SmsParser.looksLikePayment("DPS Payment of Tk 1,000 failed due to insufficient balance."))
         assertFalse(SmsParser.looksLikePayment("Your OTP is 123456 for DPS payment"))
     }
+
+    @Test fun announcedDeductionIsNotAPayment() {
+        val body = "Tk 2073.50  will be deducted from your bKash Account as Loan instalment on 01/01/2027. To repay your Loan now, please log in to bKash App: https://bka.sh/x"
+        val due = SmsParser.parse("bKash", body, mapOf(Account.BKASH to listOf("bKash"))) as ParseResult.LoanDue
+        assertEquals(207_350L, due.amount)
+        assertEquals(LocalDate.of(2027, 1, 1), due.due)
+        assertFalse(SmsParser.looksLikePayment(body))
+        for (b in listOf("BDT 500.00 will be debited from your account on 01/01/2027.", "Your card will be charged BDT 575 as annual fee.", "Tk 100 will be auto-deducted tomorrow."))
+            assertTrue(b, SmsParser.parseBody(Account.EBL, b) is ParseResult.Unmatched)
+        // A completed payment that also announces something later is still a payment.
+        val done = SmsParser.parseBody(Account.EBL, "BDT 500.00 debited from A/C 12**34. Fee will be charged later. Balance BDT 900.00") as ParseResult.Transaction
+        assertEquals(50_000L, done.amount)
+    }
 }

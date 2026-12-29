@@ -133,7 +133,7 @@ class DpsTest {
         assertEquals("IDLC", plan.provider)
         assertEquals(5, plan.installments)
         assertEquals(DpsPlanner.WEEKLY, plan.everyDays)
-        assertEquals(LocalDate.of(2026, 12, 28), DpsPlanner.nextDue(Util.dateOf(plan.lastPaid), plan.everyDays))
+        assertEquals(LocalDate.of(2026, 12, 28), DpsPlanner.nextDue(Util.dateOf(plan.firstPaid), Util.dateOf(plan.lastPaid), plan.everyDays))
     }
 
     @Test fun plansAreWeeklyUnlessThePaymentsAreMonthly() {
@@ -146,13 +146,29 @@ class DpsTest {
         assertEquals(DpsPlanner.WEEKLY, stated.single().everyDays)
     }
 
-    @Test fun aWrongMonthlyDateDoesNotSurvive() {
-        val computed = LocalDate.of(2026, 12, 28).toEpochDay()
-        fun due(next: LocalDate, every: Int) = DueEntity(kind = DueKind.DPS, title = "IDLC DPS", amount = 100_000, firstDue = 0,
-            nextDue = next.toEpochDay(), createdAt = 0, dedupeKey = "d", everyDays = every)
-        assertEquals(computed, DpsPlanner.keepManual(due(LocalDate.of(2027, 1, 21), 0), computed, 7))
-        assertEquals("date left behind by an older version", computed, DpsPlanner.keepManual(due(LocalDate.of(2027, 1, 21), 7), computed, 7))
-        assertEquals("one manual Paid is kept", computed + 7, DpsPlanner.keepManual(due(LocalDate.of(2027, 1, 4), 7), computed, 7))
-        assertEquals(computed, DpsPlanner.keepManual(null, computed, 7))
+    /** A plan opened 23 Nov, 30 Nov and 21 Dec never confirmed by IDLC, 28 Dec paid a day late. */
+    @Test fun weeklyPlanKeepsItsWeekday() {
+        val opened = DpsSms.parse(
+            "Dear Client, your Weekly DPS A/C 000000000000005678 with IDLC has been opened on 23 Nov 2026 with installment of BDT 1,000. For enquires: 16409",
+        ) as DpsSms.Event.Installment
+        assertEquals("IDLC", opened.provider)
+        assertEquals("5678", opened.accountTail)
+        assertEquals(true, opened.weekly)
+        assertEquals(100_000L, opened.amount)
+
+        val bkash = listOf(at(2026, 11, 23, 20), at(2026, 11, 30), at(2026, 12, 7), at(2026, 12, 14), at(2026, 12, 21), at(2026, 12, 29, 9))
+            .map { DpsPayment("IDLC", it, 100_000) }
+        val plan = DpsPlanner.plan(
+            bkash + DpsPayment("IDLC", at(2026, 11, 23, 20) + 60_000, opened.amount, null, true, "5678") +
+                confirmed(at(2026, 12, 7, 18), "5678", 3_000) + confirmed(at(2026, 12, 14, 17), "5678", 4_000) +
+                confirmed(at(2026, 12, 29, 14), "5678", 6_000),
+            emptyList(),
+        ).single()
+        assertEquals(6, plan.installments)
+        assertEquals(600_000L, plan.saved)
+        val next = { last: LocalDate -> DpsPlanner.nextDue(LocalDate.of(2026, 11, 23), last, 7) }
+        assertEquals("a day late", LocalDate.of(2027, 1, 4), next(Util.dateOf(plan.lastPaid)))
+        assertEquals("two days early", LocalDate.of(2027, 1, 4), next(LocalDate.of(2026, 12, 26)))
+        assertEquals(LocalDate.of(2027, 1, 31), DpsPlanner.nextDue(LocalDate.of(2026, 10, 31), LocalDate.of(2027, 1, 1), 0))
     }
 }

@@ -26,7 +26,7 @@ class SmsReceiver : BroadcastReceiver() {
                 for ((sender, messages) in parts.groupBy { it.originatingAddress.orEmpty() }) {
                     val body = messages.joinToString("") { it.messageBody.orEmpty() }
                     val time = messages.first().timestampMillis.takeIf { it > 0 } ?: System.currentTimeMillis()
-                    runCatching { container.ledger.ingest(sender, body, time, live = true) }
+                    runCatching { container.ledger.ingest(sender, body, time, live = true, arrivedAt = System.currentTimeMillis()) }
                 }
                 // Earlier SMS may have been missed; read them before deciding what is still unpaid.
                 catchUp(context.applicationContext)

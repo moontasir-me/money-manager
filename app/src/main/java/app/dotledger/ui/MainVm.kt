@@ -48,6 +48,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
     val allBalances = stream(c.dao.observeAllBalances())
     val unmatched = stream(c.dao.observeUnmatched())
     val dues = stream(c.dao.observeActiveDues())
+    val finishedDps = stream(c.dao.observeFinishedDps())
     val statements = stream(c.dao.observeStatements())
 
     init {
@@ -362,7 +363,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         const val DAY_MS = 24 * 60 * 60 * 1000L
 
         /** Bump when stored data needs a rebuild after an update. */
-        const val DATA_VERSION = 10
+        const val DATA_VERSION = 11
         const val UPGRADE_IMPORT_DAYS = 365L
     }
 }
