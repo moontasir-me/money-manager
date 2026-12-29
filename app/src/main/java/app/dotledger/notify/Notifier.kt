@@ -21,7 +21,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.dotledger.container
-import app.dotledger.widget.DuesWidget
+import app.dotledger.widget.Widgets
 import app.dotledger.MainActivity
 import app.dotledger.R
 import java.util.concurrent.TimeUnit
@@ -127,7 +127,7 @@ class DueWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, p
         container.dues.sendDueReminders()
         container.statements.sendMonthlySummary()
         container.statements.sendMonthlyReminder()
-        DuesWidget.refresh(applicationContext)
+        Widgets.refresh(applicationContext)
         return Result.success()
     }
 

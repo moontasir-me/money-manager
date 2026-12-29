@@ -67,7 +67,6 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /** The top card. Its five pages are five arrangements of the same dots. */
 object HeroPage { const val BALANCE = 0; const val MONTH = 1; const val DAYS = 2; const val DUE = 3; const val PHONE = 4 }
@@ -77,11 +76,11 @@ private const val H = 338f
 private const val LAST = HeroPage.PHONE
 
 /** Red, a little lighter than the brand red so that small dots stay clear on black. */
-private val RED = Color(0xFFE5303A)
-private val ON = Color.White
+internal val RED = Color(0xFFE5303A)
+internal val ON = Color.White
 private val MID = Color(0xFF8B8A85)
 private val LOW = Color(0xFF5E5D58)
-private val OFF = Color(0xFF333333)
+internal val OFF = Color(0xFF333333)
 
 class HeroFace(val title: String, val right: String, val description: String, val dots: List<Dot>)
 
@@ -132,19 +131,19 @@ fun monthFace(month: YearMonth, s: Summary): HeroFace {
     return HeroFace(name, "Spent of income", "$name. Money in ৳${Fmt.money(s.income)}, money out ৳${Fmt.money(s.spent)}", dots)
 }
 
-private fun dayRow(month: YearMonth): Float = if (month.atDay(1).dayOfWeek.value - 1 + month.lengthOfMonth() > 35) 29f else 34f
+internal fun dayRow(month: YearMonth): Float = if (month.atDay(1).dayOfWeek.value - 1 + month.lengthOfMonth() > 35) 29f else 34f
 
-/** A calendar whose dots grow with the day's spending. */
+/** A calendar with a dot for each day of spending; unusually high days are larger and white. */
 fun daysFace(month: YearMonth, daily: LongArray, today: Int, picked: Int?): HeroFace {
     val shift = month.atDay(1).dayOfWeek.value - 1
-    val max = daily.max().coerceAtLeast(1)
+    val spent = daily.toList()
     val name = month.month.getDisplayName(TextStyle.FULL, Locale.US)
     val value = if (picked == null) daily.sum() else daily[picked]
     val dots = daily.mapIndexed { i, v ->
         val cell = i + shift
-        val share = v.toFloat() / max
-        val color = when { i == picked || i == today -> RED; i > today -> OFF; share > .65f -> ON; else -> MID }
-        val r = if (i > today) 1.6f else if (v <= 0) (if (i == today) 3f else 2f) else 3f + sqrt(share) * (if (dayRow(month) < 30f) 10f else 13f)
+        val high = isHigh(v, spent)
+        val color = when { i == picked || i == today -> RED; i > today -> OFF; high -> ON; else -> MID }
+        val r = dayRow(month) * if (i == today || i == picked || v > 0) (if (high) DotSize.HIGH else DotSize.NORMAL) else DotSize.NONE
         Dot(41f + cell % 7 * 46f, 76f + cell / 7 * dayRow(month), r, color, blink = i == today)
     }
     val title = if (picked == null) name else "${picked + 1} $name"
@@ -171,7 +170,7 @@ fun dueFace(dues: List<DueEntity>, today: Long): HeroFace {
     val right = when { days < -1 -> "days late"; days == -1L -> "day late"; days == 0L -> "due today"; days == 1L -> "day left"; else -> "days left" }
     val dots = number(text, 18f, 74f, if (days <= 0) RED else ON) + List(14) { i ->
         val due = i.toLong() in upcoming
-        Dot(30f + i * 23, 276f, if (due) 8f else 3f, if (due) RED else MID, blink = due && i.toLong() == days && days <= HOT_DAYS)
+        Dot(30f + i * 23, 276f, if (due) 5.5f else 3f, if (due) RED else MID, blink = due && i.toLong() == days && days <= HOT_DAYS)
     }
     return HeroFace(next.title, right, "${next.title}, ৳${Fmt.money(next.amount)}, ${Fmt.dueIn(next.nextDue).lowercase()}", dots)
 }

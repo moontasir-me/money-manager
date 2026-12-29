@@ -1,5 +1,9 @@
 <resources>
     <string name="app_name">Ledger</string>
-    <string name="widget_desc">Next loan and DPS dates</string>
-    <string name="widget_label">Dues</string>
+    <string name="widget_balance">Balance</string>
+    <string name="widget_balance_desc">Total balance and low accounts</string>
+    <string name="widget_dues">Dues</string>
+    <string name="widget_dues_desc">Next loan and DPS payments</string>
+    <string name="widget_month">Month</string>
+    <string name="widget_month_desc">Spending this month, day by day</string>
 </resources>

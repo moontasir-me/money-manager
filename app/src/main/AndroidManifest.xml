@@ -35,15 +35,39 @@
         </activity>
 
         <receiver
+            android:name=".widget.BalanceWidget"
+            android:exported="true"
+            android:label="@string/widget_balance">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/balance_widget_info" />
+        </receiver>
+
+        <receiver
             android:name=".widget.DuesWidget"
             android:exported="true"
-            android:label="@string/widget_label">
+            android:label="@string/widget_dues">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/dues_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MonthWidget"
+            android:exported="true"
+            android:label="@string/widget_month">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/month_widget_info" />
         </receiver>
 
         <receiver

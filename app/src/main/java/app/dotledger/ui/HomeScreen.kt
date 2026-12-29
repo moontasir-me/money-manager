@@ -32,9 +32,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
-import kotlin.math.ceil
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 private const val CARD = 318f
 /** Two years of weekly payments; older ones are left out of the drawing only. */
@@ -129,26 +127,23 @@ fun HomeScreen(
 
         item { SectionTitle("Recent", if (txns.isNotEmpty()) "See all" else null, onViewAll) }
         if (txns.isEmpty()) item { Empty("No entries") }
-        items(recent, key = { "txn${it.id}" }) { t -> RecentRow(t, Modifier.animateItem()) { onOpenTxn(t) } }
+        items(recent, key = { "txn${it.id}" }) { t -> RecentRow(t, isHigh(t.amount, recent.map { it.amount }), Modifier.animateItem()) { onOpenTxn(t) } }
     }
     }
 }
 
 /** Installments as dots: paid ones are filled and the next one is a ring. */
 private fun paymentDots(d: DueEntity, c: Palette, today: Long): Pair<List<Dot>, Float> {
-    val paid = if (d.amount > 0) (d.paid.toDouble() / d.amount).roundToInt() else 0
-    // A loan's remaining installments are known; a DPS SMS doesn't say how many are left.
-    val left = if (d.kind == DueKind.LOAN && d.principal != null && d.amount > 0)
-        ceil((d.principal - d.paid).toDouble() / d.amount - .02).toInt().coerceAtLeast(1) else 1
-    val n = (paid + left).coerceAtMost(MAX_PAYMENTS)
-    val pitch = if (n <= 9) 34f else if (n <= 26) 24.4f else 12.2f
+    val paid = d.paymentsMade()
+    val n = (paid + d.paymentsLeft()).coerceAtMost(MAX_PAYMENTS)
+    val pitch = if (n <= 28) 22f else 12.2f
     val row = (CARD / pitch).toInt()
     val rows = (n + row - 1) / row
     val height = maxOf(36f, rows * pitch)
     val top = (height - rows * pitch) / 2
     val next = minOf(paid, n - 1)
     return List(n) { i ->
-        Dot(i % row * pitch + pitch / 2, top + i / row * pitch + pitch / 2, pitch * if (i <= next) .33f else .13f,
+        Dot(i % row * pitch + pitch / 2, top + i / row * pitch + pitch / 2, pitch * if (i <= next) .27f else .12f,
             if (i <= next) c.red else c.faint, ring = i == next, blink = i == next && d.nextDue - today <= HOT_DAYS)
     } to height
 }
@@ -176,20 +171,21 @@ private fun DueCard(d: DueEntity, today: Long, modifier: Modifier, onDetails: ()
             }
         }
         if (own) Spacer(Modifier.height(8.dp))
-        else MorphDots(dots, CARD, Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 18.dp).fillMaxWidth().aspectRatio(CARD / height),
-            description = if (counting) text.lowercase() else "${Fmt.whole(d.paid)} paid")
+        else MorphDots(dots, CARD, Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp).fillMaxWidth().aspectRatio(CARD / height),
+            description = if (counting) text.lowercase() else "Payments")
+        if (!own) Caption(d.progress(), Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 18.dp), color = c.text, size = 13.sp)
     }
 }
 
-/** The dot grows with the amount: filled red for money out, a ring for money in. */
+/** Filled red for money out, a ring for money in. An unusually high amount has a larger dot. */
 @Composable
-private fun RecentRow(t: TxnEntity, modifier: Modifier, onClick: () -> Unit) {
+private fun RecentRow(t: TxnEntity, high: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = N.c
     val color = if (!t.counted()) c.dim else if (t.isOut()) c.red else c.text
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Canvas(Modifier.size(32.dp)) {
-            val r = (3 + sqrt(t.amount / 100f) * .35f).coerceAtMost(14f).dp.toPx()
+        Canvas(Modifier.size(20.dp)) {
+            val r = (if (high) 7.5f else 5f).dp.toPx()
             if (t.isOut()) drawCircle(c.red, r) else drawCircle(color, r - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
         }
         Spacer(Modifier.width(14.dp))

@@ -90,6 +90,7 @@ import app.dotledger.ui.StatsScreen
 import app.dotledger.ui.TxnSheet
 import app.dotledger.ui.tap
 import app.dotledger.ui.theme.LedgerTheme
+import app.dotledger.widget.Widgets
 import app.dotledger.ui.theme.N
 import android.graphics.Color as AndroidColor
 
@@ -132,6 +133,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Entries added or edited in the app reach the home screen as soon as it is back in view. */
+    override fun onStop() {
+        super.onStop()
+        Widgets.refreshLater(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -149,6 +156,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TAB = "tab"
         const val EXTRA_MONTH = "month"
+        const val TAB_HOME = 0
         const val TAB_STATS = 2
         const val TAB_SETUP = 3
     }

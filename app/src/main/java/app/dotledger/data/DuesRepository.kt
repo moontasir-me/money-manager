@@ -7,7 +7,7 @@ import app.dotledger.notify.Notifier
 import app.dotledger.notify.NoticeTone
 import app.dotledger.sms.DpsSms
 import app.dotledger.sms.ParseResult
-import app.dotledger.widget.DuesWidget
+import app.dotledger.widget.Widgets
 import java.time.LocalDate
 
 /** Loans, DPS plans and manual reminders: built from SMS / statements, plus reminder notifications. */
@@ -227,7 +227,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
             dao.updateDue(d)
             if (before != null) clearObsoleteReminder(before, d)
         }
-        DuesWidget.refresh(context)
+        Widgets.refresh(context)
     }
 
     /** "Paid" on one of the user's own reminders: moves it one interval ahead. */
@@ -236,7 +236,7 @@ class DuesRepository(private val context: Context, private val dao: LedgerDao, p
         val updated = d.copy(nextDue = (if (d.everyDays > 0) next.plusDays(d.everyDays.toLong()) else next.plusMonths(1)).toEpochDay())
         dao.updateDue(updated)
         clearObsoleteReminder(d, updated)
-        DuesWidget.refresh(context)
+        Widgets.refresh(context)
     }
 
     private companion object {

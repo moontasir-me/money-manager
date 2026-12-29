@@ -14,7 +14,7 @@ import app.dotledger.sms.ParseResult
 import app.dotledger.sms.SmsParser
 import app.dotledger.sms.SmsTime
 import app.dotledger.sms.TxnTag
-import app.dotledger.widget.DuesWidget
+import app.dotledger.widget.Widgets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -57,7 +57,7 @@ class LedgerRepository(
             if (!prefs.trackingEnabled || maxOf(receivedAt, arrivedAt) < prefs.trackingSince || (expectedGeneration != null && expectedGeneration != prefs.generation)) Outcome.IGNORED
             else ingestLocked(sender, body, receivedAt, arrivedAt, live)
         }
-        if (live && (outcome == Outcome.ADDED || outcome == Outcome.DUE)) DuesWidget.refresh(context)
+        if (live && outcome in setOf(Outcome.ADDED, Outcome.BALANCE, Outcome.DUE)) Widgets.refresh(context)
         if(live && outcome in setOf(Outcome.ADDED,Outcome.BALANCE,Outcome.DUE)) {onLedgerChanged();checkAlerts()}
         return outcome
     }
@@ -272,7 +272,7 @@ class LedgerRepository(
             dues.rebuild(dao.allTxns())
         }
         onLedgerChanged()
-        DuesWidget.refresh(context)
+        Widgets.refresh(context)
     }
 
     private fun TxnEntity.acc(): Account = Account.of(account)
@@ -429,7 +429,7 @@ class LedgerRepository(
         dao.clearDues()
         dao.clearStatements()
         dao.clearDpsEvents()
-        DuesWidget.refresh(context)
+        Widgets.refresh(context)
     }
 
     suspend fun exportCsv(resolver: ContentResolver, uri: Uri): Int = withContext(Dispatchers.IO) {

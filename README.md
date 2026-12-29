@@ -9,7 +9,7 @@ Developed by **Tanim**.
 <p>
   <img src="docs/home.png" width="200" alt="Account balances">
   <img src="docs/stats.png" width="200" alt="Monthly insights">
-  <img src="docs/widget.png" width="200" alt="Payment reminders">
+  <img src="docs/widget.png" width="200" alt="Month widget">
 </p>
 
 ## Features
@@ -18,7 +18,8 @@ Developed by **Tanim**.
 - PDF and CSV statements with full descriptions in transaction details.
 - Custom categories, notes, categorisation rules and own-account transfers.
 - Monthly reports, account trends and configurable low-balance alerts.
-- Loan and DPS tracking, repayment reminders and a home-screen widget.
+- Loan and DPS tracking and repayment reminders.
+- Three resizable home-screen widgets: balance, dues and month.
 - Encrypted local backup/restore and CSV export.
 - Light and dark themes with dot-matrix accents and Nothing Red.
 
@@ -131,7 +132,7 @@ Kotlin · Jetpack Compose · Room · WorkManager · Coroutines/Flow
 - `data/`: database, migrations, accounting, imports and backups.
 - `sms/` and `statement/`: parsers, categorisation and reconciliation.
 - `ui/`: screens, theme and dot-matrix components.
-- `notify/` and `widget/`: alerts and the home-screen widget.
+- `notify/` and `widget/`: alerts and the home-screen widgets.
 
 Sources are under `app/src/main/java/app/dotledger/`. Money is stored as integer paisa. Database migrations preserve existing records.
 

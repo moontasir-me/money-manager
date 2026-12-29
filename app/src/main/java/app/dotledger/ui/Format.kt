@@ -14,6 +14,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 object Fmt {
     private val zone: ZoneId get() = ZoneId.systemDefault()
@@ -115,4 +117,19 @@ fun DueEntity.subtitle(): String = when (kind) {
     ).joinToString(" · ")
     DueKind.LOAN -> Fmt.money(amount) + (principal?.let { " · ${Fmt.whole((it - paid).coerceAtLeast(0))} LEFT" } ?: "")
     else -> Fmt.money(amount) + if (everyDays == 7) " · WEEKLY" else ""
+}
+
+/** Installments already paid. */
+fun DueEntity.paymentsMade(): Int = if (amount > 0) (paid.toDouble() / amount).roundToInt() else 0
+
+/** Installments still to pay. A DPS SMS doesn't say how many are left, so only the next one counts. */
+fun DueEntity.paymentsLeft(): Int =
+    if (kind == DueKind.LOAN && principal != null && amount > 0) ceil((principal - paid).toDouble() / amount - .02).toInt().coerceAtLeast(1) else 1
+
+/** What the payment dots say: "1 of 3 paid" for a loan, "6 weeks paid · week 7 next" for a DPS. */
+fun DueEntity.progress(): String {
+    val made = paymentsMade()
+    if (kind == DueKind.LOAN) return if (principal == null) "$made paid" else "$made of ${made + paymentsLeft()} paid"
+    val unit = when (everyDays) { 7 -> "week"; 0 -> "month"; else -> "payment" }
+    return "$made $unit${if (made == 1) "" else "s"} ${if (unit == "payment") "made" else "paid"} · $unit ${made + 1} next"
 }

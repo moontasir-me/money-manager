@@ -9,17 +9,15 @@
         android:id="@+id/widget_image"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:contentDescription="@string/widget_desc"
-        android:scaleType="fitXY"
-        android:visibility="gone"
-        android:src="@drawable/widget_preview" />
+        android:contentDescription="@string/app_name"
+        android:scaleType="fitCenter"
+        android:visibility="gone" />
 
     <ImageView
         android:id="@+id/widget_image_dark"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:contentDescription="@string/widget_desc"
-        android:scaleType="fitXY"
-        android:visibility="visible"
-        android:src="@drawable/widget_preview" />
+        android:contentDescription="@string/app_name"
+        android:scaleType="fitCenter"
+        android:visibility="visible" />
 </FrameLayout>

@@ -18,11 +18,29 @@ class AuditInstrumentation:Instrumentation() {
     private var checks=0
     private fun verify(condition:Boolean,message:String){checks++;check(condition){message}}
     override fun onCreate(arguments:Bundle?){super.onCreate(arguments);start()}
+    /** Draws each widget with sample figures. The pictures are left in the cache as the source of the widget picker previews. */
+    private fun widgets() {
+        val c=app.dotledger.widget.WidgetColors.DARK;val today=LocalDate.of(2026,12,20)
+        fun due(kind:String,title:String,days:Long,amount:Long,paid:Long,principal:Long?=null,every:Int=0)=DueEntity(kind=kind,title=title,amount=amount,firstDue=0,nextDue=today.toEpochDay()+days,principal=principal,paid=paid,everyDays=every,createdAt=0,dedupeKey=title)
+        val accounts=mapOf(Account.BKASH to 320000L,Account.EBL to 1450000L,Account.DBBL to 680000L).mapValues{app.dotledger.ui.AccBal(it.value,0)}
+        val daily=LongArray(31){if(it<20)longArrayOf(12000,45000,0,80000,23000,150000,9000)[it%7] else 0}
+        val faces=mapOf(
+            "balance" to Triple(170f,170f,app.dotledger.widget.balanceWidget(170f,170f,accounts,emptyMap(),c)),
+            "dues" to Triple(340f,170f,app.dotledger.widget.duesWidget(340f,170f,listOf(due("LOAN","Bank loan",3,200000,200000,600000),due("DPS","Weekly DPS",6,100000,500000,every=7)),today.toEpochDay(),c)),
+            "month" to Triple(340f,340f,app.dotledger.widget.monthWidget(340f,340f,YearMonth.from(today),daily,app.dotledger.ui.Summary(3000000,daily.sum()),19,c)))
+        for((name,f) in faces) {
+            val (w,h,face)=f;val b=app.dotledger.widget.WidgetRenderer.render(face,w,h,2f,c)
+            verify(b.width==(w*2).toInt()&&b.getPixel(0,0)==0,"$name widget has clear corners")
+            val pixels=IntArray(b.width*b.height).also{b.getPixels(it,0,b.width,0,0,b.width,b.height)}
+            verify(pixels.count{it==android.graphics.Color.WHITE}>200&&pixels.toSet().size>20,"$name widget is drawn")
+            java.io.File(targetContext.cacheDir,"widget_$name.png").outputStream().use{b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
+        }
+    }
     override fun onStart() {
         val status=Bundle().apply{putString("class",this@AuditInstrumentation.javaClass.name);putString("test","migrationAndPersistenceSuite");putInt("numtests",1);putInt("current",1)}
         sendStatus(1,status)
         try {
-            runBlocking { migrations();persistence();missedDps();lateMessages();statementReimports();if(android.os.Build.VERSION.SDK_INT>=35)statementButtons() }
+            runBlocking { widgets();migrations();persistence();missedDps();lateMessages();statementReimports();if(android.os.Build.VERSION.SDK_INT>=35)statementButtons() }
             sendStatus(0,status)
             finish(Activity.RESULT_OK,Bundle().apply{putString("stream","PASS: $checks Android migration/persistence assertions\n")})
         } catch(e:Throwable) {

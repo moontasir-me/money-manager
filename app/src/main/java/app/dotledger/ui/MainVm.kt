@@ -24,7 +24,7 @@ import app.dotledger.statement.Recon
 import app.dotledger.statement.Statement
 import app.dotledger.statement.StatementParser
 import app.dotledger.statement.StmtRow
-import app.dotledger.widget.DuesWidget
+import app.dotledger.widget.Widgets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -141,7 +141,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         refreshJob=viewModelScope.launch {
             try {
                 val stats=ledger.syncRecent(getApplication<Application>().contentResolver)
-                ledger.checkAlerts();duesRepo.sendDueReminders();DuesWidget.refresh(getApplication())
+                ledger.checkAlerts();duesRepo.sendDueReminders();Widgets.refresh(getApplication())
                 lastSync=prefs.lastSyncAt
                 refreshMessage=when {
                     stats.unread>0 -> "${stats.unread} payment SMS need review"
@@ -255,7 +255,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
         if(uri==null||password==null){password?.fill('\u0000');if(uri!=null)actionError="The backup password was cleared. Please start again.";return}
         viewModelScope.launch {
             action {
-                if(restore) { closeStatement();val n=c.backups.restore(getApplication<Application>().contentResolver,uri,password);_lowLimits.value=readLimits();DuesWidget.refresh(getApplication());importMsg="Restored $n records" }
+                if(restore) { closeStatement();val n=c.backups.restore(getApplication<Application>().contentResolver,uri,password);_lowLimits.value=readLimits();Widgets.refresh(getApplication());importMsg="Restored $n records" }
                 else { c.backups.export(getApplication<Application>().contentResolver,uri,password);importMsg="Encrypted backup saved" }
             }
             password.fill('\u0000')
@@ -277,7 +277,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
 
     fun setTheme(mode: String) {
         prefs.setTheme(mode)
-        viewModelScope.launch { DuesWidget.refresh(getApplication()) }
+        viewModelScope.launch { Widgets.refresh(getApplication()) }
     }
 
     // ---------- dues ----------

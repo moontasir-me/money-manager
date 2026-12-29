@@ -129,7 +129,7 @@ private fun historyDots(days: List<Long?>, limit: Long, day: Int?, c: Palette): 
         addAll(digits(text, fitPitch(text, 7f, 300f), 28f, 62f, if (isLow(shown, limit)) c.red else c.text))
         days.forEachIndexed { j, v ->
             val current = j == (day ?: days.lastIndex)
-            if (v != null) add(Dot(28 + j * 10.4f, y(v), if (current) 7f else 3.6f, if (current || isLow(v, limit)) c.red else c.text, blink = current && day == null))
+            if (v != null) add(Dot(28 + j * 10.4f, y(v), if (current) 5.2f else 3.6f, if (current || isLow(v, limit)) c.red else c.text, blink = current && day == null))
         }
         if (limit > 0) days.indices.forEach { j -> add(Dot(28 + j * 10.4f, y(limit), 1.4f, c.dim)) }
     }

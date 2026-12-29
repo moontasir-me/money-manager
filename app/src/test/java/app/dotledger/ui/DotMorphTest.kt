@@ -71,7 +71,27 @@ class DotMorphTest {
         assertTrue(dueFace(listOf(due(102)), 100).dots.any { it.blink })
         assertEquals("due today", dueFace(listOf(due(100)), 100).right)
         assertEquals("days late", dueFace(listOf(due(97)), 100).right)
-        assertEquals("the next two weeks show both weekly payments", 2, dueFace(listOf(due(105)), 100).dots.count { it.r == 8f })
+        assertEquals("the next two weeks show both weekly payments", 2, dueFace(listOf(due(105)), 100).dots.count { it.r == 5.5f })
+    }
+
+    @Test fun `payment dots are explained in words`() {
+        fun due(kind: String, amount: Long, paid: Long, principal: Long? = null, every: Int = 0) =
+            DueEntity(kind = kind, title = "t", amount = amount, firstDue = 0, nextDue = 0, principal = principal, paid = paid, everyDays = every, createdAt = 0, dedupeKey = "k")
+        assertEquals("6 weeks paid · week 7 next", due("DPS", 100_000, 600_000, every = 7).progress())
+        assertEquals("1 week paid · week 2 next", due("DPS", 100_000, 100_000, every = 7).progress())
+        assertEquals("0 months paid · month 1 next", due("DPS", 100_000, 0).progress())
+        assertEquals("0 of 3 paid", due("LOAN", 207_350, 0, 600_000).progress())
+        assertEquals("0 of 3 paid", due("LOAN", 68_711, 0, 200_000).progress())
+        assertEquals("1 of 3 paid", due("LOAN", 103_540, 104_200, 300_000).progress())
+    }
+
+    @Test fun `calendar dots have one normal size and one for high days`() {
+        val daily = LongArray(31) { if (it >= 20) 0 else if (it == 5) 900_000 else 10_000L + it * 3_000 }
+        val dots = daysFace(YearMonth.of(2026, 12), daily, 19, null).dots.take(31)
+        assertEquals(3, dots.map { it.r }.distinct().size)
+        assertEquals(listOf(5), dots.indices.filter { dots[it].r == dots.maxOf { d -> d.r } })
+        assertTrue("a high day is no more than one and a half times normal", dots[5].r <= dots[4].r * 1.5f + .001f)
+        assertFalse(isHigh(0, listOf(0, 0)))
     }
 
     @Test fun `slices follow the shares`() {

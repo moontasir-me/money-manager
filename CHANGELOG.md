@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.1
+- Smaller, even dots: the calendar, Recent, payments and widgets share one normal size. Only unusually high days and amounts are one step larger.
+
+## 2.1
+- Three home-screen widgets in the dot style: Balance (2×2), Dues (4×2) and Month (4×4). Each can be resized and follows light and dark mode.
+- Dues shows every payment as a dot and lists more payments as it gets taller. A Dues widget already on the home screen keeps its place.
+- Widgets update after a new SMS and when you leave the app.
+
+## 2.0.1
+- A line under the payment dots says what they mean: "6 weeks paid · week 7 next" for a DPS, "1 of 3 paid" for a loan.
+
 ## 2.0
 - Home, Insights and the Add screen are redrawn as dots that move from one shape to the next.
 - The top card has five pages made of the same dots: balance, month, a spending calendar, days until the next payment, and phone balance. Dots move away from the finger.

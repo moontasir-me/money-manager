@@ -43,6 +43,19 @@ class Dot(
     val blink: Boolean = false,
 )
 
+/** Radius of a dot as a share of the gap to the next one. Amounts use only these three sizes, so rows stay even. */
+object DotSize {
+    const val NONE = .05f
+    const val NORMAL = .14f
+    const val HIGH = .21f
+}
+
+/** Whether [amount] stands out: over twice the average of the [amounts] that aren't zero. */
+fun isHigh(amount: Long, amounts: List<Long>): Boolean {
+    val some = amounts.filter { it > 0 }
+    return some.isNotEmpty() && amount > 2 * some.average()
+}
+
 /** Dots per character. Equal slots mean a digit that doesn't change doesn't move. */
 private const val DIGIT_DOTS = 20
 
