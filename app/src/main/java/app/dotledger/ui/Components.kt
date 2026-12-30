@@ -266,7 +266,7 @@ fun TxnRow(t: TxnEntity, onClick: () -> Unit, showDate: Boolean = false) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(40.dp).clip(CircleShape).background(if (t.isOut()) c.redSoft else c.surface2),
+            Modifier.size(40.dp).clip(CircleShape).background(c.surface2),
             contentAlignment = Alignment.Center,
         ) {
             DotText(t.acc().short, pitch = 2.6.dp, color = if (t.isOut()) c.red else c.text)

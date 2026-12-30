@@ -16,6 +16,7 @@ import app.dotledger.ui.fitPitch
 import app.dotledger.ui.paymentsLeft
 import app.dotledger.ui.paymentsMade
 import app.dotledger.ui.progress
+import app.dotledger.ui.theme.NothingRed
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
@@ -33,8 +34,8 @@ class WidgetFace(val round: Boolean, val dots: List<Dot>, val labels: List<Label
 
 class WidgetColors(val card: Color, val text: Color, val dim: Color, val mid: Color, val off: Color, val red: Color) {
     companion object {
-        val LIGHT = WidgetColors(Color.White, Color.Black, Color(0xFF6B6B6B), Color(0xFF8B8A85), Color(0xFFDADAD8), Color(0xFFD71921))
-        val DARK = WidgetColors(Color(0xFF111111), Color.White, Color(0xFF9A9A9A), Color(0xFF8B8A85), Color(0xFF3A3A3A), Color(0xFFE5303A))
+        val LIGHT = WidgetColors(Color.White, Color.Black, Color(0xFF6B6B6B), Color(0xFF8B8A85), Color(0xFFDADAD8), NothingRed)
+        val DARK = WidgetColors(Color(0xFF111111), Color.White, Color(0xFF9A9A9A), Color(0xFF8B8A85), Color(0xFF3A3A3A), NothingRed)
     }
 }
 

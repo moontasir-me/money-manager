@@ -17,7 +17,7 @@ fun FlowMetrics(income: Long, spent: Long, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         listOf(false to income, true to spent).forEach { (out, amount) ->
             Column(Modifier.weight(1f)
-                .background(if (out) c.redSoft else c.surface,RoundedCornerShape(24.dp)).padding(16.dp),
+                .background(c.surface,RoundedCornerShape(24.dp)).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     DotIcon(if (out) DotIcons.OUT else DotIcons.IN, 12.dp, if (out) c.red else c.dim)

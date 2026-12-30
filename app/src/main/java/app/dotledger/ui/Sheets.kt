@@ -131,7 +131,7 @@ fun TxnSheet(vm: MainVm, t: TxnEntity, onDismiss: () -> Unit) {
             Spacer(Modifier.height(14.dp))
             AmountDots(
                 if (t.isOut()) -t.amount else t.amount, pitch = 6.dp,
-                color = if (t.isOut()) N.c.text else N.c.red, fracColor = N.c.red, prefixColor = N.c.red,
+                color = if (t.isOut()) N.c.red else N.c.text,
             )
             Spacer(Modifier.height(18.dp))
             InfoRow("WHEN", Fmt.full(t.timestamp))
@@ -241,7 +241,7 @@ fun DueSheet(vm: MainVm, due: DueEntity?, onDismiss: () -> Unit) {
             Caption(if (due == null) "New monthly reminder" else "${if (due.kind == DueKind.DPS) "DPS" else due.kind.lowercase().replaceFirstChar { it.uppercase() }} · ${Fmt.dueIn(due.nextDue).lowercase()}")
             Spacer(Modifier.height(14.dp))
             if (due != null) {
-                AmountDots(due.amount, pitch = 6.dp, fracColor = N.c.red, prefixColor = N.c.red)
+                AmountDots(due.amount, pitch = 6.dp)
                 Spacer(Modifier.height(14.dp))
                 if (due.kind == DueKind.LOAN && due.principal != null) {
                     InfoRow("BORROWED", Fmt.money(due.principal))
@@ -338,7 +338,7 @@ private fun DpsPlanView(due: DueEntity) {
         (0 until 4).forEach { i ->
             val date = LocalDate.ofEpochDay(due.nextDue).let { if (weekly) it.plusDays(due.everyDays.toLong() * i) else it.plusMonths(i.toLong()) }
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(if (i == 0) c.redSoft else c.surface2).padding(vertical = 12.dp),
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(c.surface2).padding(vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 DotText(date.dayOfMonth.toString().padStart(2, '0'), pitch = 2.4.dp, color = if (i == 0) c.red else c.text)

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import app.dotledger.data.DueEntity
 import app.dotledger.model.Account
 import app.dotledger.ui.theme.N
+import app.dotledger.ui.theme.NothingRed
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -75,8 +76,7 @@ private const val W = 358f
 private const val H = 338f
 private const val LAST = HeroPage.PHONE
 
-/** Red, a little lighter than the brand red so that small dots stay clear on black. */
-internal val RED = Color(0xFFE5303A)
+internal val RED = NothingRed
 internal val ON = Color.White
 private val MID = Color(0xFF8B8A85)
 private val LOW = Color(0xFF5E5D58)

@@ -147,7 +147,7 @@ private fun Breakdown(title: String, rows: List<Pair<String, Long>>, total: Long
                         Body(Fmt.money(v), size = 14.sp)
                     }
                     Spacer(Modifier.height(8.dp))
-                    DotBar(f, dot = 5.dp, color = N.c.red.copy(alpha = (1f - i * 0.12f).coerceAtLeast(0.45f)))
+                    DotBar(f, dot = 5.dp, color = if (i == 0) N.c.red else N.c.text)
                 }
             }
         }

@@ -222,7 +222,7 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
                     Caption(Fmt.epochDay(row.date.toEpochDay()) + (row.time?.let { " · %02d:%02d".format(it.hour, it.minute) } ?: ""), size = 12.sp)
                 }
                 Body((if (row.amount < 0) "−" else "+") + Fmt.money(abs(row.amount)), size = 14.sp,
-                    color = if (row.amount < 0) c.text else c.red)
+                    color = if (row.amount < 0) c.red else c.text)
                 Spacer(Modifier.width(10.dp))
                 if(row.uncertain) Caption("CSV needed",color=c.red,size=10.sp) else Box(
                     Modifier.size(48.dp).clip(CircleShape).background(c.surface2).alpha(if(vm.statementBusy).4f else 1f)
@@ -250,7 +250,8 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Caption(Fmt.epochDay(t.date.toEpochDay()))
                 Spacer(Modifier.weight(1f))
-                Body((if (t.amount < 0) "−" else "+") + Fmt.money(abs(t.amount)), size = 14.sp)
+                Body((if (t.amount < 0) "−" else "+") + Fmt.money(abs(t.amount)), size = 14.sp,
+                    color = if (t.amount < 0) c.red else c.text)
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -258,7 +259,7 @@ private fun ResultView(vm: MainVm, s: MainVm.Stmt.Result) {
     }
     if (r.missing.isEmpty() && r.extra.isEmpty() && r.conflicts.isEmpty()) {
         Spacer(Modifier.height(20.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { DotText("ALL OK", pitch = 4.dp, color = c.red) }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { DotText("ALL OK", pitch = 4.dp, color = c.text) }
     }
     Spacer(Modifier.height(20.dp))
     NButton("Done", { vm.closeStatement() }, Modifier.fillMaxWidth())

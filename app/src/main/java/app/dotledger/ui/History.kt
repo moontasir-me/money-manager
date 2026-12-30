@@ -184,8 +184,9 @@ fun BalanceTrendCard(all: List<BalanceEntity>) {
                     val today = i == cols - 1
                     for (j in 0 until rows) {
                         val color = when {
-                            j == level -> if (today) red else top
-                            j < level -> if (today) red.copy(alpha = 0.35f) else fill
+                            j <= level && today -> red
+                            j == level -> top
+                            j < level -> fill
                             else -> off
                         }
                         drawCircle(color, r, Offset(step * i + step / 2, size.height - rowStep * j - rowStep / 2))

@@ -10,6 +10,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
+/** The only red in the app: accents, alerts and money out. Never lighten or fade it on a dot, bar or number. */
 val NothingRed = Color(0xFFD71921)
 
 /** Nothing OS palette: true black / paper white, greys, and one red accent used sparingly. */
@@ -32,8 +33,6 @@ data class Palette(
     val onInk: Color = Color(0xFFFFFFFF),
     val inkDim: Color = Color(0xFFAAA9A3),
     val inkFaint: Color = Color(0xFF2A2A2A),
-    /** Red at low strength for tinted chips / highlights. */
-    val redSoft: Color = Color(0x1FD71921),
 )
 
 val DarkPalette = Palette(
@@ -41,7 +40,7 @@ val DarkPalette = Palette(
     line = Color(0xFF2A2A2A), text = Color(0xFFFFFFFF), dim = Color(0xFFAAA9A3),
     faint = Color(0xFF262626), red = NothingRed, dark = true,
     warning=Color(0xFFE9B54A),warningSoft=Color(0xFF2B2416),success=Color(0xFF7EC4A6),
-    ink = Color(0xFF1B1B1B), inkFaint = Color(0xFF2E2E2E), redSoft = Color(0x29D71921),
+    ink = Color(0xFF1B1B1B), inkFaint = Color(0xFF2E2E2E),
 )
 
 val LightPalette = Palette(
